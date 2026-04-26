@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Project, ProjectStatus } from '../types';
-import { Calendar, DollarSign, ArrowRight, X, Users, Image as ImageIcon, TrendingUp, TrendingDown } from 'lucide-react';
+import { Calendar, DollarSign, ArrowRight, X, Users, Image as ImageIcon, TrendingUp, TrendingDown, Plus } from 'lucide-react';
 import { useCurrency } from '../contexts/CurrencyContext';
 import { db } from '../firebase';
 import { collection, query, where, onSnapshot, limit } from 'firebase/firestore';
@@ -218,7 +218,7 @@ interface ProjectListProps {
 
 export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProject, onCreateProject }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [filter, setFilter] = useState<'ACTIVE' | 'COMPLETED'>('ACTIVE');
+  const [activeTab, setActiveTab] = useState<'current' | 'past'>('current');
   const { currency, formatMoney } = useCurrency();
   const [projectProfits, setProjectProfits] = useState<Record<string, number>>({});
 
@@ -229,26 +229,22 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
     });
   }, []);
   
-  const filteredProjects = projects.filter(p => {
-    if (filter === 'ACTIVE') return p.status !== ProjectStatus.COMPLETED;
-    if (filter === 'COMPLETED') return p.status === ProjectStatus.COMPLETED;
-    return true;
-  });
+  const currentProjects = projects.filter(p => p.status !== ProjectStatus.COMPLETED);
+  const pastProjects = projects.filter(p => p.status === ProjectStatus.COMPLETED);
 
-  const groupedCompletedProjects = React.useMemo(() => {
-    if (filter !== 'COMPLETED') return {};
+  const groupProjectsByMonth = (projectList: Project[], isPast: boolean) => {
+    const groups: Record<string, { projects: Project[], totalProfit: number, totalValue: number }> = {};
     
-    const groups: Record<string, { projects: Project[], totalProfit: number }> = {};
-    
-    filteredProjects.forEach(p => {
-      const dateStr = p.completedAt || p.dueDate || p.startDate;
+    projectList.forEach(p => {
+      const dateStr = isPast ? p.completedAt || p.dueDate : p.dueDate || p.startDate;
       const date = new Date(dateStr);
       const monthYear = date.toLocaleString('default', { month: 'long', year: 'numeric' });
       
       if (!groups[monthYear]) {
-        groups[monthYear] = { projects: [], totalProfit: 0 };
+        groups[monthYear] = { projects: [], totalProfit: 0, totalValue: 0 };
       }
       groups[monthYear].projects.push(p);
+      groups[monthYear].totalValue += p.agreedValue;
       
       if (projectProfits[p.id] !== undefined) {
         groups[monthYear].totalProfit += projectProfits[p.id];
@@ -256,14 +252,16 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
     });
     
     const sortedKeys = Object.keys(groups).sort((a, b) => {
-      return new Date(b).getTime() - new Date(a).getTime();
+      return isPast ? new Date(b).getTime() - new Date(a).getTime() : new Date(a).getTime() - new Date(b).getTime();
     });
     
-    const sortedGroups: Record<string, { projects: Project[], totalProfit: number }> = {};
+    const sortedGroups: Record<string, { projects: Project[], totalProfit: number, totalValue: number }> = {};
     sortedKeys.forEach(k => sortedGroups[k] = groups[k]);
     
     return sortedGroups;
-  }, [filteredProjects, filter, projectProfits]);
+  };
+
+  const displayedGroups = groupProjectsByMonth(activeTab === 'current' ? currentProjects : pastProjects, activeTab === 'past');
 
   // Form State
   const [formData, setFormData] = useState({
@@ -298,83 +296,95 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-slate-800">Projects</h2>
-        <div className="flex items-center gap-4">
-            <div className="bg-slate-100 p-1 rounded-lg flex text-sm font-medium">
-                <button 
-                    onClick={() => setFilter('ACTIVE')}
-                    className={`px-3 py-1.5 rounded-md transition-all ${filter === 'ACTIVE' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-                >
-                    Active
-                </button>
-                <button 
-                    onClick={() => setFilter('COMPLETED')}
-                    className={`px-3 py-1.5 rounded-md transition-all ${filter === 'COMPLETED' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-                >
-                    Completed
-                </button>
-            </div>
-            <button 
-              onClick={() => setIsModalOpen(true)}
-              className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-medium transition-colors"
-            >
-              + New Job
-            </button>
+    <div className="space-y-6 pb-20 lg:pb-0">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div>
+            <h2 className="text-3xl font-black text-slate-900 tracking-tight">Portfolio</h2>
+            <p className="text-sm text-slate-500">Categorized monthly overview of your projects</p>
         </div>
+        <button 
+          onClick={() => setIsModalOpen(true)}
+          className="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 text-white px-6 py-3 rounded-xl font-bold shadow-lg shadow-amber-600/20 active:scale-95 transition-all flex items-center justify-center gap-2"
+        >
+          <Plus size={20} />
+          <span>New Project</span>
+        </button>
       </div>
 
-      {filteredProjects.length === 0 ? (
-        <div className="text-center py-20 bg-white rounded-xl border border-dashed border-slate-300">
-          <h3 className="text-lg font-medium text-slate-900">No {filter.toLowerCase()} projects</h3>
-          <p className="text-slate-500 mt-1">
-              {filter === 'ACTIVE' ? "Get started by creating a new job." : "Completed projects will appear here."}
+      {/* Tab Switcher - Mobile Optimized */}
+      <div className="sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md pt-2 pb-4 -mx-4 px-4 lg:mx-0 lg:px-0 border-b border-slate-200 mb-6 font-sans">
+          <div className="bg-slate-200/50 p-1 rounded-xl sm:w-fit flex text-sm font-bold">
+              <button 
+                  onClick={() => setActiveTab('current')}
+                  className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg transition-all flex items-center justify-center gap-2 ${activeTab === 'current' ? 'bg-white text-slate-900 shadow-md' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                  <span>Active</span>
+                  <span className={`px-2 py-0.5 rounded-md text-[10px] ${activeTab === 'current' ? 'bg-amber-100 text-amber-700' : 'bg-slate-300 text-slate-600'}`}>
+                    {currentProjects.length}
+                  </span>
+              </button>
+              <button 
+                  onClick={() => setActiveTab('past')}
+                  className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg transition-all flex items-center justify-center gap-2 ${activeTab === 'past' ? 'bg-white text-slate-900 shadow-md' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                  <span>Completed</span>
+                  <span className={`px-2 py-0.5 rounded-md text-[10px] ${activeTab === 'past' ? 'bg-green-100 text-green-700' : 'bg-slate-300 text-slate-600'}`}>
+                    {pastProjects.length}
+                  </span>
+              </button>
+          </div>
+      </div>
+
+      {Object.keys(displayedGroups).length === 0 ? (
+        <div className="text-center py-24 bg-white rounded-3xl border-2 border-dashed border-slate-200 px-6">
+          <div className="w-16 h-16 bg-slate-50 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-slate-100 text-slate-400">
+             <Calendar size={32} />
+          </div>
+          <h3 className="text-xl font-bold text-slate-900">No {activeTab} projects</h3>
+          <p className="text-slate-500 mt-2 max-w-xs mx-auto">
+              Your categorized projects will appear here organized by month with full P&L tracking.
           </p>
-          {filter === 'ACTIVE' && (
+          {activeTab === 'current' && (
               <button 
                 onClick={() => setIsModalOpen(true)}
-                className="mt-4 text-amber-600 font-medium hover:text-amber-700 underline"
+                className="mt-6 bg-slate-900 text-white px-8 py-3 rounded-xl font-bold hover:bg-slate-800 transition-all shadow-xl shadow-slate-900/10"
               >
-                Create your first project
+                Start First Project
               </button>
           )}
         </div>
-      ) : filter === 'ACTIVE' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredProjects.map(project => (
-            <ProjectCard 
-              key={project.id} 
-              project={project} 
-              onClick={onSelectProject} 
-            />
-          ))}
-        </div>
       ) : (
-        <div className="space-y-10">
-          {/* Total Reconciliation at the Top */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-bold text-slate-800">Total Completed Profit</h3>
-              <p className="text-sm text-slate-500">Across all completed projects</p>
-            </div>
-            <div className={`text-3xl font-black ${Object.values(groupedCompletedProjects).reduce((sum, group) => sum + group.totalProfit, 0) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-              {formatMoney(Object.values(groupedCompletedProjects).reduce((sum, group) => sum + group.totalProfit, 0))}
-            </div>
-          </div>
+        <div className="space-y-16">
+          {Object.entries(displayedGroups).map(([monthYear, group]) => (
+            <div key={monthYear} className="space-y-6">
+              {/* Monthly Header with Reconciliation */}
+              <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 pb-4 border-b border-slate-200">
+                <div className="space-y-1">
+                   <h3 className="text-2xl font-black text-slate-900">{monthYear}</h3>
+                   <p className="text-xs text-slate-500 font-bold uppercase tracking-widest flex items-center gap-2">
+                     <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                     {group.projects.length} {group.projects.length === 1 ? 'Job' : 'Jobs'} this month
+                   </p>
+                </div>
 
-          {Object.entries(groupedCompletedProjects).map(([monthYear, group]) => (
-            <div key={monthYear} className="space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                <h3 className="text-xl font-bold text-slate-800">{monthYear} Projects</h3>
-                <div className="flex items-center gap-2 bg-slate-50 px-4 py-2 rounded-lg border border-slate-200">
-                  <span className="text-sm text-slate-500 font-medium uppercase tracking-wider">Net Profit:</span>
-                  <span className={`font-bold ${group.totalProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                    {formatMoney(group.totalProfit)}
-                  </span>
+                <div className="grid grid-cols-2 gap-px bg-slate-200 rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
+                   <div className="bg-white p-4">
+                      <span className="block text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">Booked Value</span>
+                      <span className="text-lg font-bold text-slate-800">{formatMoney(group.totalValue)}</span>
+                   </div>
+                   <div className="bg-white p-4">
+                      <span className="block text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">Total P&L</span>
+                      <div className="flex items-center gap-1.5">
+                         {group.totalProfit >= 0 ? <TrendingUp size={16} className="text-green-500" /> : <TrendingDown size={16} className="text-red-500" />}
+                         <span className={`text-lg font-black ${group.totalProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                            {formatMoney(group.totalProfit)}
+                         </span>
+                      </div>
+                   </div>
                 </div>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
                 {group.projects.map(project => (
                   <ProjectCard 
                     key={project.id} 
