@@ -199,11 +199,16 @@ service firebase.storage {
   );
 };
 
-const PasswordGate = ({ children }: { children: React.ReactNode }) => {
+const AuthGate = ({ children }: { children: React.ReactNode }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isAuthReady, setIsAuthReady] = useState(false);
+  
+  const [isLogin, setIsLogin] = useState(true);
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -211,7 +216,6 @@ const PasswordGate = ({ children }: { children: React.ReactNode }) => {
         setIsAuthenticated(true);
         setIsAuthReady(true);
       } else {
-        // Not logged in
         setIsAuthenticated(false);
         setIsAuthReady(true);
       }
@@ -219,22 +223,34 @@ const PasswordGate = ({ children }: { children: React.ReactNode }) => {
     return () => unsubscribe();
   }, []);
 
-  const handlePasswordLogin = async (e: React.FormEvent) => {
+  const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    const correctPassword = import.meta.env.VITE_ADMIN_PASSWORD || 'admin123';
-    if (password === correctPassword) {
-      try {
-        await signInAnonymously(auth);
-      } catch (err: any) {
-        console.error("Anonymous auth failed:", err);
-        if (err?.code === 'auth/admin-restricted-operation' || err?.code === 'auth/operation-not-allowed') {
-          setError('Anonymous Auth or User Sign-up is disabled. Please enable Anonymous Auth AND ensure "Enable create (sign-up)" is checked in Firebase Console (Authentication -> Settings -> User actions).');
-        } else {
-          setError('Failed to authenticate with database: ' + err.message);
-        }
+    setError('');
+    setSuccessMessage('');
+    try {
+      if (isForgotPassword) {
+        const { sendPasswordResetEmail } = await import('firebase/auth');
+        await sendPasswordResetEmail(auth, email);
+        setSuccessMessage('Password reset email sent! Check your inbox.');
+        setIsForgotPassword(false);
+      } else if (isLogin) {
+        const { signInWithEmailAndPassword } = await import('firebase/auth');
+        await signInWithEmailAndPassword(auth, email, password);
+      } else {
+        const { createUserWithEmailAndPassword } = await import('firebase/auth');
+        await createUserWithEmailAndPassword(auth, email, password);
       }
-    } else {
-      setError('Incorrect password');
+    } catch (err: any) {
+      console.error("Auth failed:", err);
+      if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
+        setError('Invalid email or password.');
+      } else if (err.code === 'auth/email-already-in-use') {
+        setError('An account with this email already exists.');
+      } else if (err.code === 'auth/operation-not-allowed') {
+        setError('Email/Password login is not enabled. Please enable it in your Firebase Console under Authentication > Sign-in method.');
+      } else {
+        setError(err.message);
+      }
     }
   };
 
@@ -244,7 +260,7 @@ const PasswordGate = ({ children }: { children: React.ReactNode }) => {
     } catch (err: any) {
       console.error("Google auth failed:", err);
       if (err?.code === 'auth/admin-restricted-operation' || err?.code === 'auth/operation-not-allowed') {
-        setError('Google Sign-In is disabled. Please enable it in Firebase Console.');
+        setError('Google Sign-In is disabled. Please enable Google provider in Firebase Console under Authentication > Sign-in method.');
       } else {
         setError('Failed to authenticate with Google: ' + err.message);
       }
@@ -265,8 +281,12 @@ const PasswordGate = ({ children }: { children: React.ReactNode }) => {
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-white"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           </div>
         </div>
-        <h2 className="text-2xl font-bold text-slate-800 mb-2 text-center">Admin Access</h2>
-        <p className="text-slate-500 text-center mb-6 text-sm">Sign in to access the application.</p>
+        <h2 className="text-2xl font-bold text-slate-800 mb-2 text-center">
+          {isForgotPassword ? 'Reset Password' : isLogin ? 'Welcome Back' : 'Create Account'}
+        </h2>
+        <p className="text-slate-500 text-center mb-6 text-sm">
+          {isForgotPassword ? 'Enter your email to reset your password.' : 'Sign in to access the application.'}
+        </p>
         
         <button 
           onClick={handleGoogleLogin}
@@ -286,26 +306,73 @@ const PasswordGate = ({ children }: { children: React.ReactNode }) => {
             <div className="w-full border-t border-slate-200"></div>
           </div>
           <div className="relative flex justify-center text-sm">
-            <span className="px-2 bg-white text-slate-500">Or use admin password</span>
+            <span className="px-2 bg-white text-slate-500">Or continue with email</span>
           </div>
         </div>
 
-        <form onSubmit={handlePasswordLogin} className="space-y-4">
+        <form onSubmit={handleAuth} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Password</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Email address</label>
             <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               className="w-full p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
-              placeholder="Enter admin password"
+              placeholder="you@example.com"
             />
           </div>
-          {error && <p className="text-red-500 text-sm">{error}</p>}
+          
+          {!isForgotPassword && (
+            <div>
+              <div className="flex justify-between items-center mb-1">
+                <label className="block text-sm font-medium text-slate-700">Password</label>
+                {isLogin && (
+                  <button type="button" onClick={() => setIsForgotPassword(true)} className="text-xs text-amber-600 hover:text-amber-700 font-medium">
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
+                placeholder="••••••••"
+              />
+            </div>
+          )}
+          
+          {error && <p className="text-red-500 text-sm font-medium">{error}</p>}
+          {successMessage && <p className="text-green-600 text-sm font-medium">{successMessage}</p>}
+          
           <button type="submit" className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold transition-colors">
-            Access with Password
+            {isForgotPassword ? 'Reset Password' : isLogin ? 'Sign In' : 'Create Account'}
           </button>
         </form>
+
+        <div className="mt-6 text-center text-sm text-slate-600">
+          {isForgotPassword ? (
+            <button onClick={() => setIsForgotPassword(false)} className="text-amber-600 font-bold hover:underline">
+              Back to Sign In
+            </button>
+          ) : isLogin ? (
+            <p>
+              Don't have an account?{' '}
+              <button onClick={() => {setIsLogin(false); setError('');}} className="text-amber-600 font-bold hover:underline">
+                Sign up
+              </button>
+            </p>
+          ) : (
+            <p>
+              Already have an account?{' '}
+              <button onClick={() => {setIsLogin(true); setError('');}} className="text-amber-600 font-bold hover:underline">
+                Sign in
+              </button>
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -314,9 +381,9 @@ const PasswordGate = ({ children }: { children: React.ReactNode }) => {
 const App = () => {
   return (
     <CurrencyProvider>
-      <PasswordGate>
+      <AuthGate>
         <AppContent />
-      </PasswordGate>
+      </AuthGate>
     </CurrencyProvider>
   );
 }
