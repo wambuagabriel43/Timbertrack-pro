@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  app:
+    build: .
+    pull_policy: build
+    container_name: construction-erp
+    ports:
+      - "3000:3000"
+    restart: always
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    # If the app needs access to .env file, uncomment the following line
+    # env_file:
+    #   - .env
