@@ -494,13 +494,26 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, projects = [] }) => 
                 return (
                     <div key={dayStr} className={`min-h-[200px] flex flex-col ${isToday ? 'bg-amber-50/30' : 'bg-white'}`}>
                         {/* Day Header */}
-                        <div className={`p-3 border-b border-slate-100 text-center ${isToday ? 'bg-amber-100/50' : ''}`}>
-                            <div className={`text-xs font-bold uppercase mb-1 ${isToday ? 'text-amber-700' : 'text-slate-500'}`}>
-                                {date.toLocaleDateString(undefined, { weekday: 'short' })}
+                        <div className={`p-3 border-b border-slate-100 flex items-center justify-between ${isToday ? 'bg-amber-100/50' : ''}`}>
+                            <div className="flex-1 text-center">
+                                <div className={`text-xs font-bold uppercase mb-1 ${isToday ? 'text-amber-700' : 'text-slate-500'}`}>
+                                    {date.toLocaleDateString(undefined, { weekday: 'short' })}
+                                </div>
+                                <div className={`text-lg font-bold ${isToday ? 'text-amber-900' : 'text-slate-800'}`}>
+                                    {date.getDate()}
+                                </div>
                             </div>
-                            <div className={`text-lg font-bold ${isToday ? 'text-amber-900' : 'text-slate-800'}`}>
-                                {date.getDate()}
-                            </div>
+                            {/* Mobile-friendly quick add icon in header */}
+                            <button 
+                                onClick={() => {
+                                    setAddingToDate(dayStr);
+                                    setNewTaskText('');
+                                }}
+                                className="p-2 text-slate-400 hover:text-amber-600 md:hidden"
+                                title="Add task to this day"
+                            >
+                                <Plus size={18} />
+                            </button>
                         </div>
 
                         {/* Tasks List */}
@@ -541,8 +554,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, projects = [] }) => 
                                 <div className="p-2 bg-white border border-amber-300 rounded shadow-sm">
                                     <textarea
                                         autoFocus
-                                        className="w-full text-xs border-none focus:ring-0 p-0 resize-none bg-transparent"
-                                        placeholder="Task..."
+                                        className="w-full text-xs border-none focus:ring-0 p-0 resize-none bg-transparent mb-1"
+                                        placeholder="What needs to be done?"
                                         rows={2}
                                         value={newTaskText}
                                         onChange={e => setNewTaskText(e.target.value)}
@@ -552,11 +565,21 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, projects = [] }) => 
                                                 addTodo(newTaskText, dayStr);
                                             }
                                         }}
-                                        onBlur={() => {
-                                            if (newTaskText.trim()) addTodo(newTaskText, dayStr);
-                                            else setAddingToDate(null);
-                                        }}
                                     />
+                                    <div className="flex justify-between items-center bg-slate-50 -m-2 mt-1 p-1 rounded-b">
+                                        <button 
+                                            onClick={() => setAddingToDate(null)}
+                                            className="p-1 text-slate-400 hover:text-slate-600 rounded"
+                                        >
+                                            <X size={14} />
+                                        </button>
+                                        <button 
+                                            onMouseDown={(e) => { e.preventDefault(); addTodo(newTaskText, dayStr); }}
+                                            className="bg-amber-600 text-white p-1 rounded hover:bg-amber-700 shadow-sm"
+                                        >
+                                            <Check size={14} />
+                                        </button>
+                                    </div>
                                 </div>
                             ) : (
                                 <button 
@@ -564,9 +587,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, projects = [] }) => 
                                         setAddingToDate(dayStr);
                                         setNewTaskText('');
                                     }}
-                                    className="w-full py-1.5 text-xs text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded border border-dashed border-slate-200 hover:border-amber-200 transition-colors flex items-center justify-center gap-1"
+                                    className="w-full py-2.5 text-xs text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded border border-dashed border-slate-300 hover:border-amber-200 transition-colors flex items-center justify-center gap-1.5 font-medium"
                                 >
-                                    <Plus size={12} /> Add
+                                    <Plus size={14} /> Add Task
                                 </button>
                             )}
                         </div>

@@ -39,6 +39,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ user }) => {
   const [activeAgentId, setActiveAgentId] = useState('finance');
   const activeAgent = AGENTS.find(a => a.id === activeAgentId) || AGENTS[0];
   const [sidebarView, setSidebarView] = useState<'AGENTS' | 'DOCS'>('AGENTS');
+  const [showMobileSidebar, setShowMobileSidebar] = useState(false);
 
   const [messages, setMessages] = useState<Message[]>([
     { 
@@ -557,9 +558,21 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ user }) => {
   };
 
   return (
-    <div className="flex h-[calc(100vh-100px)] gap-6">
-      {/* Sidebar */}
-      <div className="w-72 flex flex-col gap-4 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+    <div className="flex h-[calc(100vh-120px)] lg:h-[calc(100vh-100px)] gap-6 relative">
+      {/* Sidebar - Desktop: fixed, Mobile: Overlay/Drawer */}
+      <div className={`
+        fixed inset-0 z-40 lg:relative lg:inset-auto lg:z-0 lg:flex
+        ${showMobileSidebar ? 'flex' : 'hidden'} 
+        lg:w-72 flex flex-col gap-4 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden
+      `}>
+        {/* Mobile Close Button */}
+        <button 
+            onClick={() => setShowMobileSidebar(false)}
+            className="lg:hidden absolute top-2 right-2 p-2 bg-slate-100 rounded-full text-slate-500"
+        >
+            <X size={20} />
+        </button>
+
         {/* Sidebar Tabs */}
         <div className="flex border-b border-slate-100">
             <button 
@@ -689,31 +702,40 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ user }) => {
       </div>
 
       {/* Main Chat Area */}
-      <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+      <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden w-full">
         
         {/* Chat Header */}
-        <div className={`p-4 border-b border-slate-100 flex items-center gap-3 ${activeAgent.color} bg-opacity-10`}>
-             <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white ${activeAgent.color}`}>
-                 <Bot size={20} />
+        <div className={`p-4 border-b border-slate-100 flex items-center justify-between ${activeAgent.color} bg-opacity-10`}>
+             <div className="flex items-center gap-3">
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white ${activeAgent.color}`}>
+                    <Bot size={20} />
+                </div>
+                <div>
+                    <h3 className="font-bold text-slate-800">{activeAgent.name}</h3>
+                    <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
+                        <span className="text-xs text-slate-500">Online • AI Powered</span>
+                    </div>
+                </div>
              </div>
-             <div>
-                 <h3 className="font-bold text-slate-800">{activeAgent.name}</h3>
-                 <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
-                    <span className="text-xs text-slate-500">Online • AI Powered</span>
-                 </div>
-             </div>
+
+             <button 
+                onClick={() => setShowMobileSidebar(true)}
+                className="lg:hidden p-2 bg-white rounded-xl border border-slate-200 text-slate-600 shadow-sm"
+             >
+                <Library size={20} />
+             </button>
         </div>
 
         {/* Chat Messages */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-slate-50">
+        <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-6 bg-slate-50">
             {messages.map(msg => (
-                <div key={msg.id} className={`flex gap-4 ${msg.sender === 'user' ? 'flex-row-reverse' : ''}`}>
+                <div key={msg.id} className={`flex gap-3 lg:gap-4 ${msg.sender === 'user' ? 'flex-row-reverse' : ''}`}>
                     <div className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center ${msg.sender === 'user' ? 'bg-slate-200' : activeAgent.color + ' text-white'}`}>
                         {msg.sender === 'user' ? <UserIcon size={16} /> : <Bot size={16} />}
                     </div>
                     
-                    <div className={`max-w-[80%] space-y-2`}>
+                    <div className={`max-w-[90%] lg:max-w-[80%] space-y-2`}>
                         <div className={`p-4 rounded-2xl text-sm shadow-sm whitespace-pre-wrap ${
                             msg.sender === 'user' 
                                 ? 'bg-white text-slate-800 rounded-tr-none' 
