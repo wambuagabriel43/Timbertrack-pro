@@ -1,0 +1,44 @@
+{
+  "name": "timbertrack-erp",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "start": "tsx server.ts",
+    "build": "vite build",
+    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@google/genai": "^1.41.0",
+    "express": "^5.2.1",
+    "file-saver": "^2.0.5",
+    "firebase": "^10.12.0",
+    "html5-qrcode": "^2.3.8",
+    "jspdf": "^4.2.0",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.378.0",
+    "pdfjs-dist": "^5.4.624",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-qr-code": "^2.0.18",
+    "recharts": "^2.12.7",
+    "tsx": "^4.21.0"
+  },
+  "devDependencies": {
+    "@types/file-saver": "^2.0.7",
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.1",
+    "@typescript-eslint/eslint-plugin": "^8.56.1",
+    "@typescript-eslint/parser": "^8.56.1",
+    "@vitejs/plugin-react": "^4.2.1",
+    "eslint": "^9.39.3",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "eslint-plugin-react-refresh": "^0.5.1",
+    "globals": "^17.3.0",
+    "typescript": "^5.4.2",
+    "typescript-eslint": "^8.56.1",
+    "vite": "^5.2.3"
+  }
+}
