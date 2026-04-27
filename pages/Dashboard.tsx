@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { BarChart, Bar, LineChart, Line, Legend, ComposedChart, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { DollarSign, Clock, CheckCircle, Sparkles, Plus, Check, BrainCircuit, X, Calendar as CalendarIcon, ChevronLeft, ChevronRight, RotateCw, PieChart, CreditCard, LucideIcon, Database, Users, Package, FileText, HardDrive, Cpu } from 'lucide-react';
 import { User, Project, ToDoItem, ProjectStatus, ToDoSubTask, ClientPayment } from '../types';
 import { useCurrency } from '../contexts/CurrencyContext';
@@ -163,6 +163,73 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, projects = [] }) => 
 
     return () => unsub();
   }, [user.id]);
+
+  // --- COMPREHENSIVE YEARLY REPORT DATA ---
+  const [allMaterials, setAllMaterials] = useState<any[]>([]);
+  const [allLaborCosts, setAllLaborCosts] = useState<any[]>([]);
+  const [allDirectCosts, setAllDirectCosts] = useState<any[]>([]);
+  const [allDeliverables, setAllDeliverables] = useState<any[]>([]);
+  const [allTimeLogs, setAllTimeLogs] = useState<any[]>([]);
+
+  useEffect(() => {
+    const unsubMaterials = onSnapshot(collection(db, 'project_materials'), snap => setAllMaterials(snap.docs.map(d => ({id: d.id, ...d.data()}))));
+    const unsubLabor = onSnapshot(collection(db, 'project_labor_costs'), snap => setAllLaborCosts(snap.docs.map(d => ({id: d.id, ...d.data()}))));
+    const unsubExp = onSnapshot(collection(db, 'project_expenses'), snap => setAllDirectCosts(snap.docs.map(d => ({id: d.id, ...d.data()}))));
+    const unsubDeliv = onSnapshot(collection(db, 'project_deliverables'), snap => setAllDeliverables(snap.docs.map(d => ({id: d.id, ...d.data()}))));
+    const unsubLogs = onSnapshot(collection(db, 'labor_logs'), snap => setAllTimeLogs(snap.docs.map(d => ({id: d.id, ...d.data()}))));
+
+    return () => {
+      unsubMaterials(); unsubLabor(); unsubExp(); unsubDeliv(); unsubLogs();
+    };
+  }, []);
+
+  const yearlyChartData = useMemo(() => {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const currentYear = new Date().getFullYear();
+    const data = months.map((m) => ({ name: m, jobsDone: 0, revenue: 0, profit: 0, rawRevenue: 0, rawProfit: 0 }));
+
+    const costMap: Record<string, number> = {};
+    projects.forEach(p => {
+       const matTotal = allMaterials.filter(m => m.projectId === p.id).reduce((s, m) => s + ((m.quantity || 0) * (m.unitCost || 0) * (1 + (m.wasteFactor || 0))), 0);
+       const labTotal = allLaborCosts.filter(l => l.projectId === p.id).reduce((s, l) => s + (l.totalAgreedCost || 0), 0);
+       const expTotal = allDirectCosts.filter(e => e.projectId === p.id).reduce((s, e) => s + (e.amount || 0), 0);
+       const delTotal = allDeliverables.filter(d => d.projectId === p.id).reduce((s, d) => s + ((d.costPrice || 0) * (d.quantity || 1)), 0);
+       const logsTotal = allTimeLogs.filter(l => l.projectId === p.id).reduce((s, l) => s + ((l.hours || 0) * (l.hourlyRateSnapshot || 0)), 0);
+
+       const primeCost = matTotal + labTotal + expTotal + delTotal + logsTotal;
+       const overheadRate = p.overheadPercentage !== undefined ? p.overheadPercentage : 15;
+       const overhead = primeCost * (overheadRate / 100);
+       costMap[p.id] = primeCost + overhead;
+    });
+
+    projects.forEach(p => {
+       if (!p.startDate) return;
+       const dStart = new Date(p.startDate);
+       if (dStart.getFullYear() === currentYear) {
+           const midx = dStart.getMonth();
+           data[midx].revenue += p.agreedValue || 0;
+           const cost = costMap[p.id] || 0;
+           data[midx].profit += Math.max(0, (p.agreedValue || 0) - cost);
+       }
+       
+       const dEnd = p.completedAt ? new Date(p.completedAt) : null;
+       if (p.status === ProjectStatus.COMPLETED) {
+           if (dEnd && dEnd.getFullYear() === currentYear) {
+               data[dEnd.getMonth()].jobsDone += 1;
+           } else if (!dEnd && dStart.getFullYear() === currentYear) {
+               data[dStart.getMonth()].jobsDone += 1;
+           }
+       }
+    });
+
+    data.forEach(d => {
+       // Only format or keep raw if we need it for tooltip
+       d.rawRevenue = d.revenue;
+       d.rawProfit = d.profit;
+    });
+
+    return data;
+  }, [projects, allMaterials, allLaborCosts, allDirectCosts, allDeliverables, allTimeLogs]);
 
   // --- CALCULATED METRICS ---
   const activeProjects = useMemo(() => projects.filter(p => p.status === ProjectStatus.ACTIVE), [projects]);
@@ -603,31 +670,43 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, projects = [] }) => 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col">
           <div className="flex items-center justify-between mb-6">
-            <h3 className="text-lg font-bold text-slate-800">Revenue (Cash Received)</h3>
-            <div className="text-xs font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded">Last 6 Months</div>
+            <h3 className="text-lg font-bold text-slate-800">Financials & Production</h3>
+            <div className="text-xs font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded">Year-to-Date</div>
           </div>
           <div className="flex-1 min-h-[300px]">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={revenueChartData}>
+              <ComposedChart data={yearlyChartData} margin={{ top: 20, right: 20, bottom: 20, left: 20 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                 <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#64748b'}} />
                 <YAxis 
+                  yAxisId="left"
                   axisLine={false} 
                   tickLine={false} 
                   tick={{fill: '#64748b'}} 
-                  tickFormatter={(value) => `$${value >= 1000 ? (value/1000).toFixed(1) + 'k' : value}`}
+                  tickFormatter={(value) => `$${value >= 1000 ? (value/1000).toFixed(0) + 'k' : value}`}
+                />
+                <YAxis 
+                  yAxisId="right" 
+                  orientation="right" 
+                  axisLine={false} 
+                  tickLine={false}
+                  tick={{fill: '#3b82f6'}}
+                  tickCount={5}
+                  allowDecimals={false}
                 />
                 <Tooltip 
                   cursor={{fill: '#f1f5f9'}} 
                   contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'}}
-                  formatter={(value: number) => [formatMoney(value), 'Revenue']}
+                  formatter={(value: number, name: string) => {
+                    if (name === 'Booked Revenue' || name === 'Calculated Profit') return [formatMoney(value), name];
+                    return [value, name];
+                  }}
                 />
-                <Bar dataKey="amount" radius={[4, 4, 0, 0]}>
-                   {revenueChartData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={index === revenueChartData.length - 1 ? '#10b981' : '#94a3b8'} />
-                    ))}
-                </Bar>
-              </BarChart>
+                <Legend iconType="circle" wrapperStyle={{ paddingTop: '20px' }} />
+                <Bar yAxisId="left" dataKey="revenue" name="Booked Revenue" fill="#94a3b8" radius={[4, 4, 0, 0]} />
+                <Bar yAxisId="left" dataKey="profit" name="Calculated Profit" fill="#10b981" radius={[4, 4, 0, 0]} />
+                <Line yAxisId="right" type="monotone" dataKey="jobsDone" name="Jobs Done" stroke="#3b82f6" strokeWidth={3} dot={{ r: 4, strokeWidth: 2 }} activeDot={{ r: 6 }} />
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>

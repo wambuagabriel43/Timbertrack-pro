@@ -48,6 +48,7 @@ export interface Project {
   description: string; // Project Scope / Brief
   notes?: string;      // Internal notes or extra details
   thumbnail: string;
+  overheadPercentage?: number;
 }
 
 export interface ProjectImage {

@@ -102,6 +102,21 @@ export const CostingEngine: React.FC<CostingEngineProps> = ({ project, laborLogs
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
   const [editPaymentForm, setEditPaymentForm] = useState({ amount: 0, date: '', note: '' });
 
+  // Material Editing State
+  const [editingMaterialId, setEditingMaterialId] = useState<string | null>(null);
+  const [editMatForm, setEditMatForm] = useState<MatFormState>({
+    category: 'Timber', name: '', date: '', count: 1, length: '', unit: 'ft', cost: '', waste: 0
+  });
+
+  // Labor Editing State
+  const [editingLaborId, setEditingLaborId] = useState<string | null>(null);
+  const [editLabForm, setEditLabForm] = useState({ contractorId: '', contractorName: '', task: '', agreedCost: 0, isNewContractor: false });
+
+  // Overhead Editing State
+  const [isEditingOverhead, setIsEditingOverhead] = useState(false);
+  const overheadRate = project.overheadPercentage !== undefined ? project.overheadPercentage : 15;
+  const [overheadInput, setOverheadInput] = useState(overheadRate);
+
   // --- CALCULATIONS ---
   const calculateTotals = () => {
     // 1. Materials
@@ -123,7 +138,7 @@ export const CostingEngine: React.FC<CostingEngineProps> = ({ project, laborLogs
     
     // 6. Overhead (Applied to Prime Cost)
     const primeCost = matTotal + laborCombined + directExpensesTotal + deliverablesCostTotal;
-    const overhead = primeCost * 0.15; // 15% Overhead
+    const overhead = primeCost * (overheadRate / 100);
     
     const grandTotal = primeCost + overhead;
     
@@ -132,6 +147,17 @@ export const CostingEngine: React.FC<CostingEngineProps> = ({ project, laborLogs
 
   const totals = calculateTotals();
   const profitMargin = project.agreedValue - totals.grandTotal;
+
+  const handleUpdateOverhead = async () => {
+    try {
+      await updateDoc(doc(db, 'projects', project.id), {
+        overheadPercentage: Number(overheadInput)
+      });
+      setIsEditingOverhead(false);
+    } catch (error) {
+      console.error("Error updating overhead:", error);
+    }
+  };
   const profitPercent = project.agreedValue > 0 ? (profitMargin / project.agreedValue) * 100 : 0;
 
   // --- HANDLERS ---
@@ -192,6 +218,50 @@ export const CostingEngine: React.FC<CostingEngineProps> = ({ project, laborLogs
       await deleteDoc(doc(db, 'project_materials', id));
   };
 
+  const startEditingMaterial = (m: MaterialItem) => {
+    setEditingMaterialId(m.id);
+    setEditMatForm({
+      category: m.category,
+      name: m.name,
+      date: m.date || new Date().toISOString().split('T')[0],
+      count: m.count || 1,
+      length: m.length || '',
+      unit: m.unit,
+      cost: m.unitCost,
+      waste: (m.wasteFactor || 0) * 100
+    });
+  };
+
+  const handleUpdateMaterial = async (id: string) => {
+    if (!editingMaterialId) return;
+
+    const isLinear = editMatForm.category === 'Timber';
+    const lengthVal = Number(editMatForm.length);
+    const costVal = Number(editMatForm.cost);
+    
+    const totalQuantity = (isLinear && lengthVal > 0) 
+      ? (editMatForm.count * lengthVal) 
+      : editMatForm.count;
+
+    try {
+        await updateDoc(doc(db, 'project_materials', id), {
+            category: editMatForm.category,
+            name: editMatForm.name,
+            date: editMatForm.date,
+            quantity: totalQuantity,
+            count: editMatForm.count,
+            length: (isLinear && lengthVal > 0) ? lengthVal : null,
+            unit: editMatForm.unit,
+            unitCost: costVal,
+            wasteFactor: Number(editMatForm.waste) / 100
+        });
+        setEditingMaterialId(null);
+    } catch (error) {
+        console.error("Error updating material:", error);
+        alert("Failed to update material.");
+    }
+  };
+
   const handleAddLabor = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -228,6 +298,48 @@ export const CostingEngine: React.FC<CostingEngineProps> = ({ project, laborLogs
 
   const handleDeleteLabor = async (id: string) => {
       await deleteDoc(doc(db, 'project_labor_costs', id));
+  };
+
+  const startEditingLabor = (l: LaborCostItem) => {
+    setEditingLaborId(l.id);
+    setEditLabForm({
+        contractorId: l.contractorId || '',
+        contractorName: l.contractorName,
+        task: l.taskDescription,
+        agreedCost: l.totalAgreedCost,
+        isNewContractor: false
+    });
+  };
+
+  const handleUpdateLabor = async (id: string) => {
+    if (!editingLaborId) return;
+
+    try {
+        let finalContractorId = editLabForm.contractorId;
+        let finalContractorName = editLabForm.contractorName;
+
+        if (editLabForm.isNewContractor && finalContractorName) {
+            const docRef = await addDoc(collection(db, 'contractors'), {
+                name: finalContractorName,
+                joinedAt: new Date().toISOString()
+            });
+            finalContractorId = docRef.id;
+        } else if (!editLabForm.isNewContractor && finalContractorId) {
+            const selected = availableContractors.find(c => c.id === finalContractorId);
+            if (selected) finalContractorName = selected.name;
+        }
+
+        await updateDoc(doc(db, 'project_labor_costs', id), {
+            contractorId: finalContractorId || null,
+            contractorName: finalContractorName,
+            taskDescription: editLabForm.task,
+            totalAgreedCost: Number(editLabForm.agreedCost)
+        });
+
+        setEditingLaborId(null);
+    } catch (error) {
+        console.error("Error updating contractor cost:", error);
+    }
   };
 
   const handleAddPayment = async (laborCost: LaborCostItem) => {
@@ -340,24 +452,90 @@ export const CostingEngine: React.FC<CostingEngineProps> = ({ project, laborLogs
                       : <span>{m.quantity} {m.unit}</span>;
 
                     return (
-                      <tr key={m.id}>
-                        <td className="px-4 py-3 font-medium text-slate-800">
-                            <div className="flex flex-col">
-                                <div className="flex items-center gap-2">
-                                    {m.category === 'Timber' ? <Ruler size={14} className="text-slate-400"/> : <Box size={14} className="text-slate-400"/>}
-                                    {m.name}
+                      <React.Fragment key={m.id}>
+                        {editingMaterialId === m.id ? (
+                            <tr className="bg-amber-50/50">
+                                <td className="px-4 py-3" colSpan={4}>
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                                        <div>
+                                            <input 
+                                                value={editMatForm.name} 
+                                                onChange={e => setEditMatForm({...editMatForm, name: e.target.value})} 
+                                                className="w-full text-sm border border-slate-300 rounded px-2 py-1" 
+                                                placeholder="Part Name" 
+                                            />
+                                        </div>
+                                        <div className="flex gap-2">
+                                            <input 
+                                                type="number" 
+                                                value={editMatForm.count} 
+                                                onChange={e => setEditMatForm({...editMatForm, count: Number(e.target.value)})} 
+                                                className="w-full text-sm border border-slate-300 rounded px-2 py-1" 
+                                                placeholder="Count" 
+                                            />
+                                            {m.length !== null && (
+                                              <>
+                                                <span className="self-center">x</span>
+                                                <input 
+                                                    type="number" 
+                                                    value={editMatForm.length} 
+                                                    onChange={e => setEditMatForm({...editMatForm, length: e.target.value})} 
+                                                    className="w-full text-sm border border-slate-300 rounded px-2 py-1" 
+                                                    placeholder="Length" 
+                                                />
+                                              </>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <input 
+                                                type="number" 
+                                                value={editMatForm.cost} 
+                                                onChange={e => setEditMatForm({...editMatForm, cost: e.target.value})} 
+                                                className="w-full text-sm border border-slate-300 rounded px-2 py-1" 
+                                                placeholder="Cost" 
+                                            />
+                                        </div>
+                                        <div className="flex gap-2 items-center">
+                                            <input 
+                                                type="number" 
+                                                value={editMatForm.waste} 
+                                                onChange={e => setEditMatForm({...editMatForm, waste: Number(e.target.value)})} 
+                                                className="w-16 text-sm border border-slate-300 rounded px-2 py-1" 
+                                                placeholder="Waste %" 
+                                            />
+                                            <span className="text-xs text-slate-500">% w</span>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td className="px-4 py-3 text-right" colSpan={2}>
+                                    <div className="flex justify-end gap-2">
+                                        <button onClick={() => setEditingMaterialId(null)} className="text-slate-400 hover:text-slate-600"><X size={16} /></button>
+                                        <button onClick={() => handleUpdateMaterial(m.id)} className="text-green-600 hover:text-green-700"><Check size={16} /></button>
+                                    </div>
+                                </td>
+                            </tr>
+                        ) : (
+                          <tr>
+                            <td className="px-4 py-3 font-medium text-slate-800">
+                                <div className="flex flex-col">
+                                    <div className="flex items-center gap-2">
+                                        {m.category === 'Timber' ? <Ruler size={14} className="text-slate-400"/> : <Box size={14} className="text-slate-400"/>}
+                                        {m.name}
+                                    </div>
+                                    <span className="text-xs text-slate-400 ml-6">{new Date(m.date || '').toLocaleDateString()}</span>
                                 </div>
-                                <span className="text-xs text-slate-400 ml-6">{new Date(m.date || '').toLocaleDateString()}</span>
-                            </div>
-                        </td>
-                        <td className="px-4 py-3">{displayQty}</td>
-                        <td className="px-4 py-3 text-slate-600">{formatMoney(m.unitCost)} <span className="text-xs text-slate-400">/ {m.unit}</span></td>
-                        <td className="px-4 py-3 text-slate-500">{((m.wasteFactor || 0) * 100).toFixed(0)}%</td>
-                        <td className="px-4 py-3 text-right font-medium">{formatMoney(total)}</td>
-                        <td className="px-4 py-3 text-right">
-                             <button onClick={() => handleDeleteMaterial(m.id)} className="text-slate-300 hover:text-red-500"><Trash2 size={14}/></button>
-                        </td>
-                      </tr>
+                            </td>
+                            <td className="px-4 py-3">{displayQty}</td>
+                            <td className="px-4 py-3 text-slate-600">{formatMoney(m.unitCost)} <span className="text-xs text-slate-400">/ {m.unit}</span></td>
+                            <td className="px-4 py-3 text-slate-500">{((m.wasteFactor || 0) * 100).toFixed(0)}%</td>
+                            <td className="px-4 py-3 text-right font-medium">{formatMoney(total)}</td>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                                 <button onClick={() => startEditingMaterial(m)} className="text-slate-300 hover:text-amber-600 mr-2"><Pencil size={14}/></button>
+                                 <button onClick={() => handleDeleteMaterial(m.id)} className="text-slate-300 hover:text-red-500"><Trash2 size={14}/></button>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -394,27 +572,64 @@ export const CostingEngine: React.FC<CostingEngineProps> = ({ project, laborLogs
                     const isExpanded = expandedLaborId === item.id;
 
                     return (
-                      <div key={item.id} className="text-sm">
-                        <div 
-                          className="flex gap-4 px-4 py-3 items-center hover:bg-slate-50 cursor-pointer transition-colors"
-                          onClick={() => setExpandedLaborId(isExpanded ? null : item.id)}
-                        >
-                            <div className="flex-1">
-                                <div className="font-bold text-slate-800">{item.contractorName}</div>
-                                <div className="text-xs text-slate-500">{item.taskDescription}</div>
+                      <div key={item.id} className="text-sm border-b border-slate-100 last:border-b-0">
+                        {editingLaborId === item.id ? (
+                            <div className="flex gap-4 px-4 py-3 items-center bg-amber-50/50">
+                                <div className="flex-1 grid grid-cols-2 gap-3">
+                                    <input 
+                                        value={editLabForm.contractorName} 
+                                        onChange={e => setEditLabForm({...editLabForm, contractorName: e.target.value})} 
+                                        className="w-full text-sm border border-slate-300 rounded px-2 py-1 font-bold" 
+                                        placeholder="Provider Name"
+                                    />
+                                    <input 
+                                        value={editLabForm.task} 
+                                        onChange={e => setEditLabForm({...editLabForm, task: e.target.value})} 
+                                        className="w-full text-sm border border-slate-300 rounded px-2 py-1" 
+                                        placeholder="Task Description"
+                                    />
+                                </div>
+                                <div className="w-32 text-right">
+                                    <input 
+                                        type="number" 
+                                        value={editLabForm.agreedCost} 
+                                        onChange={e => setEditLabForm({...editLabForm, agreedCost: Number(e.target.value)})} 
+                                        className="w-full text-sm border border-slate-300 rounded px-2 py-1 text-right font-medium" 
+                                        placeholder="Agreed Cost"
+                                    />
+                                </div>
+                                <div className="w-32 text-right text-green-600">{formatMoney(totalPaid)}</div>
+                                <div className={`w-32 text-right font-bold ${balance > 0 ? 'text-red-600' : 'text-slate-400'}`}>
+                                  {formatMoney(balance)}
+                                </div>
+                                <div className="w-16 flex items-center justify-end gap-2">
+                                    <button onClick={() => setEditingLaborId(null)} className="text-slate-400 hover:text-slate-600"><X size={16} /></button>
+                                    <button onClick={() => handleUpdateLabor(item.id)} className="text-green-600 hover:text-green-700"><Check size={16} /></button>
+                                </div>
                             </div>
-                            <div className="w-32 text-right font-medium">{formatMoney(item.totalAgreedCost)}</div>
-                            <div className="w-32 text-right text-green-600">{formatMoney(totalPaid)}</div>
-                            <div className={`w-32 text-right font-bold ${balance > 0 ? 'text-red-600' : 'text-slate-400'}`}>
-                              {formatMoney(balance)}
-                            </div>
-                            <div className="w-16 text-right flex items-center justify-end gap-2">
-                                <button onClick={(e) => { e.stopPropagation(); handleDeleteLabor(item.id); }} className="text-slate-300 hover:text-red-500"><Trash2 size={14}/></button>
-                                <span className="text-slate-400">
-                                    {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                                </span>
-                            </div>
-                        </div>
+                        ) : (
+                          <div 
+                            className="flex gap-4 px-4 py-3 items-center hover:bg-slate-50 cursor-pointer transition-colors"
+                            onClick={() => setExpandedLaborId(isExpanded ? null : item.id)}
+                          >
+                              <div className="flex-1">
+                                  <div className="font-bold text-slate-800">{item.contractorName}</div>
+                                  <div className="text-xs text-slate-500">{item.taskDescription}</div>
+                              </div>
+                              <div className="w-32 text-right font-medium">{formatMoney(item.totalAgreedCost)}</div>
+                              <div className="w-32 text-right text-green-600">{formatMoney(totalPaid)}</div>
+                              <div className={`w-32 text-right font-bold ${balance > 0 ? 'text-red-600' : 'text-slate-400'}`}>
+                                {formatMoney(balance)}
+                              </div>
+                              <div className="w-16 text-right flex items-center justify-end gap-2">
+                                  <button onClick={(e) => { e.stopPropagation(); startEditingLabor(item); }} className="text-slate-300 hover:text-amber-600"><Pencil size={14}/></button>
+                                  <button onClick={(e) => { e.stopPropagation(); handleDeleteLabor(item.id); }} className="text-slate-300 hover:text-red-500"><Trash2 size={14}/></button>
+                                  <span className="text-slate-400">
+                                      {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                  </span>
+                              </div>
+                          </div>
+                        )}
 
                         {/* Payment Breakdown Drill-down */}
                         {isExpanded && (
@@ -562,7 +777,27 @@ export const CostingEngine: React.FC<CostingEngineProps> = ({ project, laborLogs
             </div>
             
             <div className="flex justify-between items-center text-amber-500">
-              <span>Overhead (15%)</span>
+              {isEditingOverhead ? (
+                <div className="flex items-center gap-2">
+                  <span>Overhead</span>
+                  <input 
+                    type="number" 
+                    value={overheadInput} 
+                    onChange={e => setOverheadInput(Number(e.target.value))} 
+                    className="w-16 bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white text-sm" 
+                  />
+                  <span>%)</span>
+                  <div className="flex gap-1">
+                    <button onClick={handleUpdateOverhead} className="text-green-400 hover:text-green-300"><Check size={14} /></button>
+                    <button onClick={() => { setIsEditingOverhead(false); setOverheadInput(overheadRate); }} className="text-slate-400 hover:text-slate-300"><X size={14} /></button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 cursor-pointer hover:text-amber-400" onClick={() => setIsEditingOverhead(true)}>
+                  <span>Overhead ({overheadRate}%)</span>
+                  <Pencil size={12} className="opacity-50" />
+                </div>
+              )}
               <span>{formatMoney(totals.overhead)}</span>
             </div>
           </div>

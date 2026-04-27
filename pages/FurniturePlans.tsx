@@ -6,6 +6,8 @@ import { collection, addDoc, query, onSnapshot, deleteDoc, doc, orderBy, where, 
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { GoogleGenAI } from '@google/genai';
 import * as pdfjsLib from 'pdfjs-dist';
+import { jsPDF } from 'jspdf';
+import html2canvas from 'html2canvas';
 
 // Configure PDF.js worker
 // Use unpkg to ensure the worker version matches the installed package version
@@ -33,6 +35,8 @@ interface DiscoveredPlan {
   imageUrl?: string;
   discoveredAt: { toDate: () => Date } | null;
   status: string;
+  type?: 'scraped' | 'self_generated';
+  generatedPlanData?: GeneratedPlan;
 }
 
 interface GeneratedPlan {
@@ -50,6 +54,7 @@ interface GeneratedPlan {
 
 export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
   const [activeTab, setActiveTab] = useState<'CREATE' | 'TRAIN' | 'DISCOVER'>('CREATE');
+  const [discoverSubTab, setDiscoverSubTab] = useState<'scraped' | 'self'>('self');
   
   // --- TRAINING STATE ---
   const [trainingDocs, setTrainingDocs] = useState<TrainingDoc[]>([]);
@@ -70,6 +75,9 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
   const [dimensions, setDimensions] = useState({ width: '', depth: '', height: '', notes: '' });
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedPlan, setGeneratedPlan] = useState<GeneratedPlan | null>(null);
+  const planRef = React.useRef<HTMLDivElement>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [isEditingMode, setIsEditingMode] = useState(false);
 
   // Fetch Training Docs
   useEffect(() => {
@@ -295,22 +303,81 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
   const handleSavePlan = async () => {
       if (!generatedPlan) return;
       try {
-          await addDoc(collection(db, 'projects'), {
-              name: generatedPlan.title,
-              clientName: 'Internal / Spec',
-              status: 'Estimating',
-              startDate: new Date().toISOString().split('T')[0],
-              dueDate: new Date(new Date().getTime() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-              agreedValue: 0,
-              budget: 0,
-              description: `${generatedPlan.description}\n\nMATERIALS:\n${generatedPlan.materials.map(m => `- ${m.quantity} ${m.item}`).join('\n')}`,
-              notes: JSON.stringify(generatedPlan), // Store full plan in notes for now
-              thumbnail: refImagePreview || ''
+          let downloadUrl = '';
+          if (refImage) {
+              const storageRef = ref(storage, `discovered_plans/${new Date().getTime()}_${refImage.name || 'image'}`);
+              await uploadBytesResumable(storageRef, refImage);
+              downloadUrl = await getDownloadURL(storageRef);
+          }
+
+          await addDoc(collection(db, 'discovered_plans'), {
+              title: generatedPlan.title,
+              url: '',
+              description: generatedPlan.description,
+              difficulty: 'Custom',
+              source: 'Self Generated',
+              imageUrl: downloadUrl,
+              discoveredAt: new Date(),
+              status: 'saved',
+              type: 'self_generated',
+              generatedPlanData: generatedPlan
           });
-          alert("Plan saved as a new Project!");
+          alert("Plan saved to your Self Plans in the Discover tab!");
       } catch (error) {
           console.error("Error saving plan:", error);
-          alert("Failed to save project.");
+          alert("Failed to save plan.");
+      }
+  };
+
+  const handleConvertSelfPlanToProject = async (plan: DiscoveredPlan) => {
+    if (!plan.generatedPlanData) return;
+    try {
+        await addDoc(collection(db, 'projects'), {
+            name: plan.title,
+            clientName: 'Internal / Spec',
+            status: 'Estimating',
+            startDate: new Date().toISOString().split('T')[0],
+            dueDate: new Date(new Date().getTime() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+            agreedValue: 0,
+            budget: 0,
+            description: `${plan.description}\n\nMATERIALS:\n${plan.generatedPlanData.materials.map(m => `- ${m.quantity} ${m.item}`).join('\n')}`,
+            notes: JSON.stringify(plan.generatedPlanData),
+            thumbnail: plan.imageUrl || ''
+        });
+        alert("Plan converted to an Active Project!");
+    } catch (error) {
+        console.error("Error converting plan:", error);
+        alert("Failed to convert plan.");
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+      if (!planRef.current || !generatedPlan) return;
+      setIsGeneratingPdf(true);
+      try {
+          const canvas = await html2canvas(planRef.current, {
+              scale: 2,
+              useCORS: true,
+              logging: false,
+          });
+          
+          const imgData = canvas.toDataURL('image/png');
+          
+          // Use natural dimensions of the canvas for the PDF page size
+          // to prevent cutting into multiple pages arbitrarily.
+          const pdf = new jsPDF({
+              orientation: canvas.width > canvas.height ? 'l' : 'p',
+              unit: 'px',
+              format: [canvas.width, canvas.height]
+          });
+          
+          pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+          pdf.save(`${generatedPlan.title.replace(/\s+/g, '_')}_Plan.pdf`);
+      } catch (error) {
+          console.error("PDF generation failed", error);
+          alert("Failed to generate PDF");
+      } finally {
+          setIsGeneratingPdf(false);
       }
   };
 
@@ -436,35 +503,53 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
 
       {activeTab === 'DISCOVER' && (
         <div className="space-y-6">
-          <div className="bg-amber-50 border border-amber-200 p-6 rounded-2xl flex flex-col md:flex-row justify-between items-center gap-4">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 bg-amber-100 rounded-full flex items-center justify-center text-amber-600">
-                <Sparkles size={24} />
-              </div>
-              <div>
-                <h3 className="font-bold text-amber-900">AI Discovery Agent</h3>
-                <p className="text-sm text-amber-700">Automatically finding 5 new kids furniture plans every 24 hours.</p>
-              </div>
-            </div>
-            <button 
-              onClick={handleTriggerScrape}
-              disabled={isScraping}
-              className="bg-amber-600 hover:bg-amber-700 text-white px-6 py-2.5 rounded-xl font-bold shadow-lg shadow-amber-600/20 transition-all flex items-center gap-2 disabled:opacity-50"
-            >
-              {isScraping ? <Loader2 className="animate-spin" size={20} /> : <Plus size={20} />}
-              Scrape Now
-            </button>
+          {/* Sub-tab toggle */}
+          <div className="flex bg-slate-100 p-1 rounded-lg border border-slate-200 w-fit">
+              <button 
+                  onClick={() => setDiscoverSubTab('self')}
+                  className={`px-6 py-2 rounded-md text-sm font-bold transition-colors ${discoverSubTab === 'self' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                  Self Generated Plans
+              </button>
+              <button 
+                  onClick={() => setDiscoverSubTab('scraped')}
+                  className={`px-6 py-2 rounded-md text-sm font-bold transition-colors ${discoverSubTab === 'scraped' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                  Scraped Plans
+              </button>
           </div>
 
+          {discoverSubTab === 'scraped' && (
+            <div className="bg-amber-50 border border-amber-200 p-6 rounded-2xl flex flex-col md:flex-row justify-between items-center gap-4">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 bg-amber-100 rounded-full flex items-center justify-center text-amber-600">
+                  <Sparkles size={24} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-amber-900">AI Discovery Agent</h3>
+                  <p className="text-sm text-amber-700">Automatically finding 5 new kids furniture plans every 24 hours.</p>
+                </div>
+              </div>
+              <button 
+                onClick={handleTriggerScrape}
+                disabled={isScraping}
+                className="bg-amber-600 hover:bg-amber-700 text-white px-6 py-2.5 rounded-xl font-bold shadow-lg shadow-amber-600/20 transition-all flex items-center gap-2 disabled:opacity-50"
+              >
+                {isScraping ? <Loader2 className="animate-spin" size={20} /> : <Plus size={20} />}
+                Scrape Now
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {discoveredPlans.length === 0 ? (
+            {discoveredPlans.filter(p => discoverSubTab === 'self' ? p.type === 'self_generated' : p.type !== 'self_generated').length === 0 ? (
               <div className="col-span-full py-20 text-center bg-white rounded-2xl border border-slate-200 border-dashed">
                 <Globe size={48} className="mx-auto mb-4 text-slate-200" />
-                <h3 className="text-lg font-bold text-slate-800">No plans discovered yet</h3>
-                <p className="text-slate-500">Click "Scrape Now" to start the first discovery run.</p>
+                <h3 className="text-lg font-bold text-slate-800">No {discoverSubTab === 'self' ? 'self-generated' : 'scraped'} plans yet</h3>
+                <p className="text-slate-500">{discoverSubTab === 'self' ? 'Generate a plan from an image and save it here.' : 'Click "Scrape Now" to start the first discovery run.'}</p>
               </div>
             ) : (
-              discoveredPlans.map(plan => (
+              discoveredPlans.filter(p => discoverSubTab === 'self' ? p.type === 'self_generated' : p.type !== 'self_generated').map(plan => (
                 <div key={plan.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col">
                   <div className="h-48 w-full bg-slate-100 border-b border-slate-100 overflow-hidden relative group shrink-0 flex items-center justify-center">
                     {plan.imageUrl ? (
@@ -485,7 +570,7 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
                     </div>
                     <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                   </div>
-                  <div className="p-5 flex-1">
+                  <div className="p-5 flex-1 flex flex-col">
                     <div className="flex justify-between items-start mb-3">
                       <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider ${
                         plan.difficulty === 'Easy' ? 'bg-green-100 text-green-700' :
@@ -499,26 +584,37 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
                       </span>
                     </div>
                     <h4 className="font-bold text-slate-900 text-lg mb-2">{plan.title}</h4>
-                    <p className="text-sm text-slate-600 line-clamp-3 mb-4">{plan.description}</p>
+                    <p className="text-sm text-slate-600 line-clamp-3 mb-4 flex-1">{plan.description}</p>
                     <div className="text-xs text-slate-400 flex items-center gap-1">
                       <Globe size={12} /> {plan.source}
                     </div>
                   </div>
                   <div className="p-4 bg-slate-50 border-t border-slate-100 flex gap-2">
-                    <a 
-                      href={plan.url} 
-                      target="_blank" 
-                      rel="noreferrer"
-                      className="flex-1 bg-white border border-slate-200 text-slate-700 px-3 py-2 rounded-lg text-sm font-bold hover:bg-slate-100 flex items-center justify-center gap-2"
-                    >
-                      <ExternalLink size={16} /> View Original
-                    </a>
-                    <button 
-                      onClick={() => handleImportDiscovered(plan)}
-                      className="bg-slate-900 text-white px-3 py-2 rounded-lg text-sm font-bold hover:bg-slate-800 flex items-center justify-center gap-2"
-                    >
-                      <Plus size={16} /> Import
-                    </button>
+                    {discoverSubTab === 'scraped' ? (
+                      <>
+                        <a 
+                          href={plan.url} 
+                          target="_blank" 
+                          rel="noreferrer"
+                          className="flex-1 bg-white border border-slate-200 text-slate-700 px-3 py-2 rounded-lg text-sm font-bold hover:bg-slate-100 flex items-center justify-center gap-2"
+                        >
+                          <ExternalLink size={16} /> View Original
+                        </a>
+                        <button 
+                          onClick={() => handleImportDiscovered(plan)}
+                          className="bg-slate-900 text-white px-3 py-2 rounded-lg text-sm font-bold hover:bg-slate-800 flex items-center justify-center gap-2"
+                        >
+                          <Plus size={16} /> Import
+                        </button>
+                      </>
+                    ) : (
+                      <button 
+                        onClick={() => handleConvertSelfPlanToProject(plan)}
+                        className="w-full bg-amber-600 text-white px-3 py-2 rounded-lg text-sm font-bold hover:bg-amber-700 flex items-center justify-center gap-2 shadow-sm"
+                      >
+                        <Plus size={16} /> Convert to Active Project
+                      </button>
+                    )}
                   </div>
                 </div>
               ))
@@ -733,77 +829,199 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
                                   <h2 className="text-2xl font-bold text-slate-900">{generatedPlan.title}</h2>
                                   <p className="text-slate-500 mt-1">{generatedPlan.description}</p>
                               </div>
-                              <button 
-                                  onClick={handleSavePlan}
-                                  className="bg-amber-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-amber-700 flex items-center gap-2 shadow-sm"
-                              >
-                                  <Save size={18} /> Save Project
-                              </button>
+                              <div className="flex gap-2">
+                                  <button 
+                                      onClick={() => setIsEditingMode(!isEditingMode)}
+                                      className={`px-4 py-2 rounded-lg font-medium flex items-center gap-2 border shadow-sm ${isEditingMode ? 'bg-amber-100 text-amber-700 border-amber-200' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
+                                  >
+                                      {isEditingMode ? <CheckCircle size={18} /> : <FileText size={18} />}
+                                      {isEditingMode ? 'Done Editing' : 'Edit Plan'}
+                                  </button>
+                                  <button 
+                                      onClick={handleDownloadPdf}
+                                      disabled={isGeneratingPdf}
+                                      className="bg-slate-100 text-slate-700 px-4 py-2 rounded-lg font-medium hover:bg-slate-200 flex items-center gap-2 border border-slate-200 shadow-sm"
+                                  >
+                                      {isGeneratingPdf ? <Loader2 className="animate-spin" size={18} /> : <Download size={18} />}
+                                      PDF
+                                  </button>
+                                  <button 
+                                      onClick={handleSavePlan}
+                                      className="bg-amber-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-amber-700 flex items-center gap-2 shadow-sm"
+                                  >
+                                      <Save size={18} /> Save Project
+                                  </button>
+                              </div>
                           </div>
 
-                          {/* Dimensions Box */}
-                          <div className="bg-white p-4 rounded-lg border border-slate-200 flex justify-around text-center">
-                              <div>
-                                  <div className="text-xs text-slate-400 uppercase tracking-wide">Width</div>
-                                  <div className="font-bold text-slate-800">{generatedPlan.dimensions.width}</div>
+                          <div ref={planRef} className="space-y-8 bg-slate-50 p-4 rounded-xl">
+                              {refImagePreview && (
+                                  <div className="mb-6 flex justify-center">
+                                      <img src={refImagePreview} alt="Reference" className="max-h-64 rounded-xl shadow-sm object-contain" />
+                                  </div>
+                              )}
+                              {/* Dimensions Box */}
+                              <div className="bg-white p-4 rounded-lg border border-slate-200 flex justify-around text-center">
+                                  <div className="flex-1 px-4">
+                                      <div className="text-xs text-slate-400 uppercase tracking-wide">Width</div>
+                                      {isEditingMode ? (
+                                        <input 
+                                            value={generatedPlan.dimensions.width} 
+                                            onChange={(e) => setGeneratedPlan({...generatedPlan, dimensions: {...generatedPlan.dimensions, width: e.target.value}})}
+                                            className="w-full text-center mt-1 border-b border-amber-300 focus:outline-none focus:border-amber-500 font-bold text-slate-800"
+                                        />
+                                      ) : (
+                                        <div className="font-bold text-slate-800">{generatedPlan.dimensions.width}</div>
+                                      )}
+                                  </div>
+                                  <div className="w-px bg-slate-100"></div>
+                                  <div className="flex-1 px-4">
+                                      <div className="text-xs text-slate-400 uppercase tracking-wide">Depth</div>
+                                      {isEditingMode ? (
+                                        <input 
+                                            value={generatedPlan.dimensions.depth} 
+                                            onChange={(e) => setGeneratedPlan({...generatedPlan, dimensions: {...generatedPlan.dimensions, depth: e.target.value}})}
+                                            className="w-full text-center mt-1 border-b border-amber-300 focus:outline-none focus:border-amber-500 font-bold text-slate-800"
+                                        />
+                                      ) : (
+                                        <div className="font-bold text-slate-800">{generatedPlan.dimensions.depth}</div>
+                                      )}
+                                  </div>
+                                  <div className="w-px bg-slate-100"></div>
+                                  <div className="flex-1 px-4">
+                                      <div className="text-xs text-slate-400 uppercase tracking-wide">Height</div>
+                                      {isEditingMode ? (
+                                        <input 
+                                            value={generatedPlan.dimensions.height} 
+                                            onChange={(e) => setGeneratedPlan({...generatedPlan, dimensions: {...generatedPlan.dimensions, height: e.target.value}})}
+                                            className="w-full text-center mt-1 border-b border-amber-300 focus:outline-none focus:border-amber-500 font-bold text-slate-800"
+                                        />
+                                      ) : (
+                                        <div className="font-bold text-slate-800">{generatedPlan.dimensions.height}</div>
+                                      )}
+                                  </div>
                               </div>
-                              <div className="w-px bg-slate-100"></div>
-                              <div>
-                                  <div className="text-xs text-slate-400 uppercase tracking-wide">Depth</div>
-                                  <div className="font-bold text-slate-800">{generatedPlan.dimensions.depth}</div>
-                              </div>
-                              <div className="w-px bg-slate-100"></div>
-                              <div>
-                                  <div className="text-xs text-slate-400 uppercase tracking-wide">Height</div>
-                                  <div className="font-bold text-slate-800">{generatedPlan.dimensions.height}</div>
-                              </div>
-                          </div>
 
-                          {/* Cut List */}
-                          <div>
-                              <h3 className="font-bold text-slate-800 mb-3 flex items-center gap-2">
-                                  <Ruler size={18} className="text-slate-400" /> Cut List
-                              </h3>
-                              <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
-                                  <table className="w-full text-sm text-left">
-                                      <thead className="bg-slate-50 text-slate-500 font-medium">
-                                          <tr>
-                                              <th className="px-4 py-2">Part</th>
-                                              <th className="px-4 py-2">Qty</th>
-                                              <th className="px-4 py-2">Dimensions</th>
-                                              <th className="px-4 py-2">Material</th>
-                                          </tr>
-                                      </thead>
-                                      <tbody className="divide-y divide-slate-100">
-                                          {generatedPlan.cutList.map((part, i) => (
-                                              <tr key={i}>
-                                                  <td className="px-4 py-2 font-medium text-slate-800">{part.part}</td>
-                                                  <td className="px-4 py-2 text-slate-600">{part.quantity}</td>
-                                                  <td className="px-4 py-2 font-mono text-slate-600">{part.dimensions}</td>
-                                                  <td className="px-4 py-2 text-slate-600">{part.material}</td>
+                              {/* Cut List */}
+                              <div>
+                                  <div className="flex items-center justify-between mb-3">
+                                      <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                                          <Ruler size={18} className="text-slate-400" /> Cut List
+                                      </h3>
+                                      {isEditingMode && (
+                                          <button 
+                                              onClick={() => setGeneratedPlan({...generatedPlan, cutList: [...generatedPlan.cutList, { part: 'New Part', quantity: 1, dimensions: '', material: '' }]})}
+                                              className="text-xs text-amber-600 font-bold flex items-center gap-1 hover:text-amber-700"
+                                          >
+                                              <Plus size={14} /> Add Part
+                                          </button>
+                                      )}
+                                  </div>
+                                  <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                                      <table className="w-full text-sm text-left">
+                                          <thead className="bg-slate-50 text-slate-500 font-medium">
+                                              <tr>
+                                                  <th className="px-4 py-2">Part</th>
+                                                  <th className="px-4 py-2 w-20">Qty</th>
+                                                  <th className="px-4 py-2">Dimensions</th>
+                                                  <th className="px-4 py-2">Material</th>
+                                                  {isEditingMode && <th className="px-4 py-2 w-10"></th>}
                                               </tr>
-                                          ))}
-                                      </tbody>
-                                  </table>
+                                          </thead>
+                                          <tbody className="divide-y divide-slate-100">
+                                              {generatedPlan.cutList.map((part, i) => (
+                                                  <tr key={i}>
+                                                      <td className="px-4 py-2 font-medium text-slate-800">
+                                                          {isEditingMode ? (
+                                                            <input 
+                                                              value={part.part} 
+                                                              onChange={(e) => {
+                                                                const newList = [...generatedPlan.cutList];
+                                                                newList[i].part = e.target.value;
+                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                              }}
+                                                              className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500"
+                                                            />
+                                                          ) : part.part}
+                                                      </td>
+                                                      <td className="px-4 py-2 text-slate-600">
+                                                          {isEditingMode ? (
+                                                            <input 
+                                                              type="number"
+                                                              value={part.quantity} 
+                                                              onChange={(e) => {
+                                                                const newList = [...generatedPlan.cutList];
+                                                                newList[i].quantity = Number(e.target.value);
+                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                              }}
+                                                              className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500"
+                                                            />
+                                                          ) : part.quantity}
+                                                      </td>
+                                                      <td className="px-4 py-2 font-mono text-slate-600">
+                                                          {isEditingMode ? (
+                                                            <input 
+                                                              value={part.dimensions} 
+                                                              onChange={(e) => {
+                                                                const newList = [...generatedPlan.cutList];
+                                                                newList[i].dimensions = e.target.value;
+                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                              }}
+                                                              className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500"
+                                                            />
+                                                          ) : part.dimensions}
+                                                      </td>
+                                                      <td className="px-4 py-2 text-slate-600">
+                                                          {isEditingMode ? (
+                                                            <input 
+                                                              value={part.material} 
+                                                              onChange={(e) => {
+                                                                const newList = [...generatedPlan.cutList];
+                                                                newList[i].material = e.target.value;
+                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                              }}
+                                                              className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500"
+                                                            />
+                                                          ) : part.material}
+                                                      </td>
+                                                      {isEditingMode && (
+                                                          <td className="px-4 py-2 text-slate-600">
+                                                            <button 
+                                                              onClick={() => {
+                                                                const newList = [...generatedPlan.cutList];
+                                                                newList.splice(i, 1);
+                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                              }}
+                                                              className="text-red-400 hover:text-red-500"
+                                                            >
+                                                              <Trash2 size={16} />
+                                                            </button>
+                                                          </td>
+                                                      )}
+                                                  </tr>
+                                              ))}
+                                          </tbody>
+                                      </table>
+                                  </div>
                               </div>
-                          </div>
 
-                          {/* Instructions */}
-                          <div>
-                              <h3 className="font-bold text-slate-800 mb-3 flex items-center gap-2">
-                                  <CheckCircle size={18} className="text-slate-400" /> Instructions
-                              </h3>
-                              <div className="space-y-4">
-                                  {generatedPlan.steps.map((step) => (
-                                      <div key={step.step} className="flex gap-4">
-                                          <div className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold shrink-0">
-                                              {step.step}
+                              {/* Instructions */}
+                              <div>
+                                  <h3 className="font-bold text-slate-800 mb-3 flex items-center gap-2">
+                                      <CheckCircle size={18} className="text-slate-400" /> Instructions
+                                  </h3>
+                                  <div className="space-y-4">
+                                      {generatedPlan.steps.map((step) => (
+                                          <div key={step.step} className="flex gap-4">
+                                              <div className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold shrink-0">
+                                                  {step.step}
+                                              </div>
+                                              <div className="bg-white p-4 rounded-lg border border-slate-200 flex-1 text-slate-700 text-sm leading-relaxed">
+                                                  {step.instruction}
+                                              </div>
                                           </div>
-                                          <div className="bg-white p-4 rounded-lg border border-slate-200 flex-1 text-slate-700 text-sm leading-relaxed">
-                                              {step.instruction}
-                                          </div>
-                                      </div>
-                                  ))}
+                                      ))}
+                                  </div>
                               </div>
                           </div>
                       </div>

@@ -137,9 +137,10 @@ export const ProjectFinancials: React.FC<ProjectFinancialsProps> = ({ project, l
   // costPrice is UNIT COST
   const deliverablesCostTotal = deliverables.reduce((sum, d) => sum + ((d.costPrice || 0) * d.quantity), 0);
 
-  // Calculate Overhead (15% of Prime Cost)
+  // Calculate Overhead (dynamic % of Prime Cost)
   const primeCost = directExpensesTotal + materialsTotal + laborTotal + internalLaborTotal + deliverablesCostTotal;
-  const overhead = primeCost * 0.15;
+  const overheadRate = project.overheadPercentage !== undefined ? project.overheadPercentage : 15;
+  const overhead = primeCost * (overheadRate / 100);
 
   // Grand Total Expenses
   const totalExpenses = primeCost + overhead;
@@ -748,7 +749,7 @@ export const ProjectFinancials: React.FC<ProjectFinancialsProps> = ({ project, l
                             <tr className="hover:bg-red-50/30 transition-colors bg-slate-50/50">
                                 <td className="px-4 py-3 font-medium text-slate-800 flex items-center gap-2">
                                     <BrainCircuit size={14} className="text-amber-500" />
-                                    <span>Overhead (15%)</span>
+                                    <span>Overhead ({overheadRate}%)</span>
                                 </td>
                                 <td className="px-4 py-3 text-xs text-slate-500">
                                     Applied to Prime Cost
