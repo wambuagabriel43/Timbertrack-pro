@@ -237,7 +237,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, projects = [] }) => 
   // Chart Data: Revenue over time (Last 6 months)
   const revenueChartData = useMemo(() => {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const last6Months = [];
+    const last6Months: { month: string; year: number; monthIdx: number; amount: number }[] = [];
     const now = new Date();
     
     for (let i = 5; i >= 0; i--) {

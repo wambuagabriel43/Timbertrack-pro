@@ -345,7 +345,7 @@ export const Inventory: React.FC<InventoryProps> = () => {
                 canvas.width = viewport.width;
                 
                 if (context) {
-                    await page.render({ canvasContext: context, viewport: viewport }).promise;
+                    await page.render({ canvasContext: context, viewport: viewport } as any).promise;
                     sourceElement = canvas;
                     sourceWidth = viewport.width;
                     sourceHeight = viewport.height;
@@ -908,7 +908,7 @@ export const Inventory: React.FC<InventoryProps> = () => {
                                 disabled={!importFile || isProcessing}
                                 className="bg-purple-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 mx-auto"
                             >
-                                {isProcessing ? <Loader2 className="animate-spin" /> : <Bot size={18} />}
+                                {isProcessing ? <Loader2 className="animate-spin" /> : <Package size={18} />}
                                 {isProcessing ? 'Analyzing...' : 'Process with AI'}
                             </button>
                         </div>

@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 async function startServer() {
   const app = express();
   app.use(express.json()); // Enable JSON body parsing
-  const PORT = process.env.PORT || 3000;
+  const PORT = 3000;
 
   // --- API Routes ---
   app.use("/api/mpesa", mpesaRouter);

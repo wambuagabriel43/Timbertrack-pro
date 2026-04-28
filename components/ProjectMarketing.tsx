@@ -206,10 +206,8 @@ export const ProjectMarketing: React.FC<ProjectMarketingProps> = ({ project }) =
         setIsGenerating(true);
         try {
             // Veo requires the user-selected paid API key
-            // @ts-expect-error window.aistudio is injected
-            if (window.aistudio && !await window.aistudio.hasSelectedApiKey()) {
-                // @ts-expect-error window.aistudio is injected
-                await window.aistudio.openSelectKey();
+            if ((window as any).aistudio && !await (window as any).aistudio.hasSelectedApiKey()) {
+                await (window as any).aistudio.openSelectKey();
             }
 
             const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;

@@ -23,7 +23,7 @@ import { signInWithPopup, signOut } from 'firebase/auth';
 interface LayoutProps {
   children: React.ReactNode;
   currentView: string;
-  onNavigate: (view: string) => void;
+  onNavigate: (view: any) => void;
   activeUser: User;
   onRoleChange: (role: UserRole) => void;
 }

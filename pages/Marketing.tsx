@@ -140,10 +140,8 @@ export const Marketing: React.FC<MarketingProps> = ({ user }) => {
       setGeneratingVeoFor(img.id);
       
       // 1. Check API Key
-      // @ts-expect-error window.aistudio is injected
-      if (window.aistudio && !await window.aistudio.hasSelectedApiKey()) {
-        // @ts-expect-error window.aistudio is injected
-        await window.aistudio.openSelectKey();
+      if ((window as any).aistudio && !await (window as any).aistudio.hasSelectedApiKey()) {
+        await (window as any).aistudio.openSelectKey();
       }
 
       const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;
@@ -254,10 +252,8 @@ export const Marketing: React.FC<MarketingProps> = ({ user }) => {
       setIsGeneratingMultiVeo(true);
       
       // 1. Check API Key
-      // @ts-expect-error window.aistudio is injected
-      if (window.aistudio && !await window.aistudio.hasSelectedApiKey()) {
-        // @ts-expect-error window.aistudio is injected
-        await window.aistudio.openSelectKey();
+      if ((window as any).aistudio && !await (window as any).aistudio.hasSelectedApiKey()) {
+        await (window as any).aistudio.openSelectKey();
       }
 
       const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;

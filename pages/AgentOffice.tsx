@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { User, Project } from '../types';
 import { Bot, Send, Paperclip, Loader2, CreditCard, Box, Calculator, User as UserIcon, X, FileText, Upload, Trash2, Library, Eye } from 'lucide-react';
-import { GoogleGenAI, FunctionDeclaration, Type, ChatSession } from "@google/genai";
+import { GoogleGenAI, FunctionDeclaration, Type } from "@google/genai";
 import { db, storage } from '../firebase';
 import { collection, getDocs, query, addDoc, onSnapshot, deleteDoc, doc, orderBy, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
@@ -261,9 +261,9 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ user }) => {
           
           // 2. Call Gemini
           const ai = new GoogleGenAI({ apiKey });
-          const model = ai.getGenerativeModel({ model: "gemini-3-flash-preview" });
 
-          const result = await model.generateContent({
+          const result = await ai.models.generateContent({
+            model: "gemini-2.5-flash",
             contents: [
               {
                 role: 'user',
@@ -335,7 +335,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ user }) => {
           throw error;
       }
   };
-  const chatSessionRef = useRef<ChatSession | null>(null);
+  const chatSessionRef = useRef<any | null>(null);
 
   // Initialize Chat Session when Agent changes
   useEffect(() => {

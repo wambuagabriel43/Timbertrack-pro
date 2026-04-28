@@ -405,7 +405,7 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
         }, { merge: true });
       }
 
-      const plans = JSON.parse(response.text);
+      const plans = JSON.parse(response.text || "[]");
       let validCount = 0;
       
       for (const plan of plans) {
@@ -531,7 +531,7 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
                 </div>
               </div>
               <button 
-                onClick={handleTriggerScrape}
+                onClick={() => handleTriggerScrape()}
                 disabled={isScraping}
                 className="bg-amber-600 hover:bg-amber-700 text-white px-6 py-2.5 rounded-xl font-bold shadow-lg shadow-amber-600/20 transition-all flex items-center gap-2 disabled:opacity-50"
               >
