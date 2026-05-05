@@ -256,6 +256,8 @@ export interface Quote {
   notes?: string;
   terms?: string;
   logoUrl?: string;
+  logoSize?: number;
+  printFontSize?: number;
 }
 
 export interface Product {

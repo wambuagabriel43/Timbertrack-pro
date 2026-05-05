@@ -70,14 +70,19 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
   const [isTesting, setIsTesting] = useState(false);
 
   // --- GENERATION STATE ---
-  const [refImage, setRefImage] = useState<File | null>(null);
-  const [refImagePreview, setRefImagePreview] = useState<string | null>(null);
+  const [refImages, setRefImages] = useState<File[]>([]);
   const [dimensions, setDimensions] = useState({ width: '', depth: '', height: '', notes: '' });
+  const [preferredUnit, setPreferredUnit] = useState<'inches' | 'mm' | 'cm' | 'm'>('inches');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedPlan, setGeneratedPlan] = useState<GeneratedPlan | null>(null);
   const planRef = React.useRef<HTMLDivElement>(null);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [isEditingMode, setIsEditingMode] = useState(false);
+  
+  // --- CHAT STATE ---
+  const [chatMessages, setChatMessages] = useState<{role: 'user'|'model', text: string}[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [isChatting, setIsChatting] = useState(false);
 
   // Fetch Training Docs
   useEffect(() => {
@@ -216,27 +221,31 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
 
   // --- HANDLERS: GENERATION ---
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (file) {
-          setRefImage(file);
-          setRefImagePreview(URL.createObjectURL(file));
+      const files = e.target.files;
+      if (files && files.length > 0) {
+          setRefImages(prev => [...prev, ...Array.from(files)]);
       }
   };
 
   const handleGeneratePlan = async () => {
-      if (!refImage || !dimensions.width) {
-          alert("Please upload an image and provide at least width dimension.");
+      if (refImages.length === 0 || !dimensions.width) {
+          alert("Please upload at least one image and provide at least the width dimension.");
           return;
       }
 
       setIsGenerating(true);
       try {
-          // 1. Convert Image to Base64
-          const reader = new FileReader();
-          reader.readAsDataURL(refImage);
-          const base64Image = await new Promise<string>((resolve) => {
-              reader.onloadend = () => resolve(reader.result?.toString().split(',')[1] || '');
-          });
+          // 1. Convert Images to Base64 parts
+          const parts: any[] = [];
+          
+          for (const image of refImages) {
+              const reader = new FileReader();
+              reader.readAsDataURL(image);
+              const base64Image = await new Promise<string>((resolve) => {
+                  reader.onloadend = () => resolve(reader.result?.toString().split(',')[1] || '');
+              });
+              parts.push({ inlineData: { mimeType: image.type, data: base64Image } });
+          }
 
           // 2. Prepare Context from Training Data (Limit to avoid token limits)
           // We'll take the first 2-3 docs or summarize them. For now, let's take snippets.
@@ -247,7 +256,7 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
           
           const prompt = `
             You are an expert furniture designer and woodworker. 
-            Create a detailed build plan for the furniture piece in the image.
+            Create a detailed build plan for the furniture piece in the provided image(s). Note that there may be multiple reference images.
             
             User Dimensions:
             Width: ${dimensions.width}
@@ -255,11 +264,13 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
             Height: ${dimensions.height}
             Notes: ${dimensions.notes}
 
+            CRITICAL: ALL DIMENSIONS (both overall dimensions and individual cut list dimensions) MUST be generated using the following unit: ${preferredUnit}. Do not use other units unless explicitly requested in the notes.
+
             Reference Knowledge Base (Learn from these examples):
             ${context}
 
             CRITICAL LEARNING INSTRUCTION:
-            Analyze the Reference Knowledge Base examples above. Identify the common sizes of wood panels, lumber dimensions (e.g., 2x4, 4/4 hardwood, 3/4" plywood), and joinery methods typically used for this type of furniture. Apply those exact standards and proportions to the cut list and materials for this new plan.
+            Analyze the Reference Knowledge Base examples above. Identify the common sizes of wood panels, lumber dimensions, and joinery methods typically used for this type of furniture. Apply those exact standards and proportions to the cut list and materials for this new plan.
 
             Output a STRICT JSON object with this structure:
             {
@@ -272,15 +283,14 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
             }
             Do not include markdown formatting. Just the JSON.
           `;
+          
+          parts.unshift({ text: prompt });
 
           const response = await ai.models.generateContent({
               model: 'gemini-3-flash-preview',
               contents: [{
                   role: 'user',
-                  parts: [
-                      { text: prompt },
-                      { inlineData: { mimeType: refImage.type, data: base64Image } }
-                  ]
+                  parts: parts
               }]
           });
 
@@ -304,9 +314,9 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
       if (!generatedPlan) return;
       try {
           let downloadUrl = '';
-          if (refImage) {
-              const storageRef = ref(storage, `discovered_plans/${new Date().getTime()}_${refImage.name || 'image'}`);
-              await uploadBytesResumable(storageRef, refImage);
+          if (refImages.length > 0) {
+              const storageRef = ref(storage, `discovered_plans/${new Date().getTime()}_${refImages[0].name || 'image'}`);
+              await uploadBytesResumable(storageRef, refImages[0]);
               downloadUrl = await getDownloadURL(storageRef);
           }
 
@@ -469,6 +479,34 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
     } catch (error) {
       console.error("Import error:", error);
       alert("Failed to import plan.");
+    }
+  };
+
+  const handleSendChat = async () => {
+    if (!chatInput.trim() || !generatedPlan) return;
+    const newMsg = { role: 'user' as const, text: chatInput };
+    setChatMessages(prev => [...prev, newMsg]);
+    setChatInput('');
+    setIsChatting(true);
+
+    try {
+        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+        const systemInstruction = `You are a woodworking assistant. You are helping a user build a project. The current plan data is:\n\n${JSON.stringify(generatedPlan, null, 2)}\n\nAnswer the user's questions about this plan, provide ideas, options, or clarifications. Keep responses practical and concise.`;
+        
+        const contents = chatMessages.map(m => ({ role: m.role, parts: [{ text: m.text }] }));
+        contents.push({ role: 'user', parts: [{ text: chatInput }] });
+
+        const response = await ai.models.generateContent({
+            model: 'gemini-3-flash-preview',
+            contents,
+            systemInstruction
+        });
+
+        setChatMessages(prev => [...prev, { role: 'model', text: response.text || '' }]);
+    } catch (error) {
+        console.error("Chat error:", error);
+    } finally {
+        setIsChatting(false);
     }
   };
 
@@ -731,27 +769,37 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
               <div className="space-y-6">
                   {/* Image Upload */}
                   <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                      <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
-                          <ImageIcon size={18} className="text-amber-600" /> 1. Reference Image
+                      <h3 className="font-bold text-slate-800 mb-4 flex items-center justify-between">
+                          <span className="flex items-center gap-2"><ImageIcon size={18} className="text-amber-600" /> 1. Reference Images</span>
+                          <span className="text-xs text-slate-400 font-normal">{refImages.length} selected</span>
                       </h3>
                       <div className="relative">
-                          {refImagePreview ? (
-                              <div className="relative rounded-lg overflow-hidden border border-slate-200 group">
-                                  <img src={refImagePreview} alt="Reference" referrerPolicy="no-referrer" className="w-full h-64 object-cover" />
-                                  <button 
-                                      onClick={() => { setRefImage(null); setRefImagePreview(null); }}
-                                      className="absolute top-2 right-2 p-2 bg-white/90 text-red-600 rounded-full hover:bg-white shadow-sm"
-                                  >
-                                      <Trash2 size={16} />
-                                  </button>
+                          {refImages.length > 0 ? (
+                              <div className="grid grid-cols-2 gap-3 mb-3">
+                                  {refImages.map((file, idx) => (
+                                      <div key={idx} className="relative rounded-lg overflow-hidden border border-slate-200 group">
+                                          <img src={URL.createObjectURL(file)} alt="Reference" referrerPolicy="no-referrer" className="w-full h-32 object-cover" />
+                                          <button 
+                                              onClick={() => setRefImages(prev => prev.filter((_, i) => i !== idx))}
+                                              className="absolute top-1 right-1 p-1.5 bg-white/90 text-red-600 rounded-full hover:bg-white shadow-sm"
+                                          >
+                                              <Trash2 size={14} />
+                                          </button>
+                                      </div>
+                                  ))}
+                                  <label className="border-2 border-dashed border-slate-300 rounded-lg flex flex-col items-center justify-center cursor-pointer hover:bg-slate-50 hover:border-amber-400 transition-all h-32">
+                                      <Plus className="text-slate-400 mb-1" size={20} />
+                                      <span className="text-xs font-medium text-slate-500">Add More</span>
+                                      <input type="file" multiple accept="image/*" className="hidden" onChange={handleImageSelect} />
+                                  </label>
                               </div>
                           ) : (
                               <label className="block w-full h-64 border-2 border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center cursor-pointer hover:bg-slate-50 hover:border-amber-400 transition-all">
                                   <div className="p-4 bg-slate-100 rounded-full mb-3">
                                       <Upload className="text-slate-400" size={24} />
                                   </div>
-                                  <span className="text-sm font-medium text-slate-600">Upload Photo or Sketch</span>
-                                  <input type="file" accept="image/*" className="hidden" onChange={handleImageSelect} />
+                                  <span className="text-sm font-medium text-slate-600">Upload Photos or Sketches</span>
+                                  <input type="file" multiple accept="image/*" className="hidden" onChange={handleImageSelect} />
                               </label>
                           )}
                       </div>
@@ -759,9 +807,21 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
 
                   {/* Dimensions */}
                   <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                      <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
-                          <Ruler size={18} className="text-amber-600" /> 2. Dimensions & Details
-                      </h3>
+                      <div className="flex items-center justify-between mb-4">
+                          <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                              <Ruler size={18} className="text-amber-600" /> 2. Dimensions & Details
+                          </h3>
+                          <select 
+                              value={preferredUnit}
+                              onChange={(e) => setPreferredUnit(e.target.value as any)}
+                              className="text-sm border border-slate-300 rounded-lg px-2 py-1 text-slate-600 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                          >
+                              <option value="inches">Inches (in)</option>
+                              <option value="mm">Millimeters (mm)</option>
+                              <option value="cm">Centimeters (cm)</option>
+                              <option value="m">Meters (m)</option>
+                          </select>
+                      </div>
                       <div className="grid grid-cols-3 gap-4 mb-4">
                           <div>
                               <label className="block text-xs font-bold text-slate-500 mb-1">Width</label>
@@ -804,7 +864,7 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
 
                   <button 
                       onClick={handleGeneratePlan}
-                      disabled={isGenerating || !refImage}
+                      disabled={isGenerating || refImages.length === 0}
                       className="w-full py-4 bg-slate-900 text-white rounded-xl font-bold text-lg hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-slate-200"
                   >
                       {isGenerating ? (
@@ -855,9 +915,11 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
                           </div>
 
                           <div ref={planRef} className="space-y-8 bg-slate-50 p-4 rounded-xl">
-                              {refImagePreview && (
-                                  <div className="mb-6 flex justify-center">
-                                      <img src={refImagePreview} alt="Reference" className="max-h-64 rounded-xl shadow-sm object-contain" />
+                              {refImages.length > 0 && (
+                                  <div className="mb-6 flex justify-center gap-4 flex-wrap">
+                                      {refImages.map((img, idx) => (
+                                          <img key={idx} src={URL.createObjectURL(img)} alt={`Reference ${idx + 1}`} className="max-h-64 rounded-xl shadow-sm object-contain" />
+                                      ))}
                                   </div>
                               )}
                               {/* Dimensions Box */}
@@ -917,91 +979,90 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
                                           </button>
                                       )}
                                   </div>
-                                  <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
-                                      <table className="w-full text-sm text-left">
-                                          <thead className="bg-slate-50 text-slate-500 font-medium">
-                                              <tr>
-                                                  <th className="px-4 py-2">Part</th>
-                                                  <th className="px-4 py-2 w-20">Qty</th>
-                                                  <th className="px-4 py-2">Dimensions</th>
-                                                  <th className="px-4 py-2">Material</th>
-                                                  {isEditingMode && <th className="px-4 py-2 w-10"></th>}
-                                              </tr>
-                                          </thead>
-                                          <tbody className="divide-y divide-slate-100">
-                                              {generatedPlan.cutList.map((part, i) => (
-                                                  <tr key={i}>
-                                                      <td className="px-4 py-2 font-medium text-slate-800">
-                                                          {isEditingMode ? (
-                                                            <input 
-                                                              value={part.part} 
-                                                              onChange={(e) => {
-                                                                const newList = [...generatedPlan.cutList];
-                                                                newList[i].part = e.target.value;
-                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
-                                                              }}
-                                                              className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500"
-                                                            />
-                                                          ) : part.part}
-                                                      </td>
-                                                      <td className="px-4 py-2 text-slate-600">
-                                                          {isEditingMode ? (
-                                                            <input 
-                                                              type="number"
-                                                              value={part.quantity} 
-                                                              onChange={(e) => {
-                                                                const newList = [...generatedPlan.cutList];
-                                                                newList[i].quantity = Number(e.target.value);
-                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
-                                                              }}
-                                                              className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500"
-                                                            />
-                                                          ) : part.quantity}
-                                                      </td>
-                                                      <td className="px-4 py-2 font-mono text-slate-600">
-                                                          {isEditingMode ? (
-                                                            <input 
-                                                              value={part.dimensions} 
-                                                              onChange={(e) => {
-                                                                const newList = [...generatedPlan.cutList];
-                                                                newList[i].dimensions = e.target.value;
-                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
-                                                              }}
-                                                              className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500"
-                                                            />
-                                                          ) : part.dimensions}
-                                                      </td>
-                                                      <td className="px-4 py-2 text-slate-600">
-                                                          {isEditingMode ? (
-                                                            <input 
-                                                              value={part.material} 
-                                                              onChange={(e) => {
-                                                                const newList = [...generatedPlan.cutList];
-                                                                newList[i].material = e.target.value;
-                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
-                                                              }}
-                                                              className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500"
-                                                            />
-                                                          ) : part.material}
-                                                      </td>
-                                                      {isEditingMode && (
-                                                          <td className="px-4 py-2 text-slate-600">
-                                                            <button 
-                                                              onClick={() => {
-                                                                const newList = [...generatedPlan.cutList];
-                                                                newList.splice(i, 1);
-                                                                setGeneratedPlan({...generatedPlan, cutList: newList});
-                                                              }}
-                                                              className="text-red-400 hover:text-red-500"
-                                                            >
-                                                              <Trash2 size={16} />
-                                                            </button>
-                                                          </td>
-                                                      )}
-                                                  </tr>
-                                              ))}
-                                          </tbody>
-                                      </table>
+                                  <div className="bg-white rounded-lg border border-slate-200 overflow-hidden divide-y divide-slate-100">
+                                      {generatedPlan.cutList.map((part, i) => (
+                                          <div key={i} className="p-4 flex flex-col sm:flex-row gap-4">
+                                              <div className="flex-1 min-w-[120px]">
+                                                  <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wide mb-1">Part</div>
+                                                  {isEditingMode ? (
+                                                      <input 
+                                                          value={part.part} 
+                                                          onChange={(e) => {
+                                                              const newList = [...generatedPlan.cutList];
+                                                              newList[i].part = e.target.value;
+                                                              setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                          }}
+                                                          className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500 font-medium text-slate-800"
+                                                      />
+                                                  ) : (
+                                                      <div className="font-medium text-slate-800 break-words">{part.part}</div>
+                                                  )}
+                                              </div>
+                                              <div className="w-full sm:w-20 shrink-0">
+                                                  <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wide mb-1">Qty</div>
+                                                  {isEditingMode ? (
+                                                      <input 
+                                                          type="number"
+                                                          value={part.quantity} 
+                                                          onChange={(e) => {
+                                                              const newList = [...generatedPlan.cutList];
+                                                              newList[i].quantity = Number(e.target.value);
+                                                              setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                          }}
+                                                          className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500 text-slate-600"
+                                                      />
+                                                  ) : (
+                                                      <div className="text-slate-600">{part.quantity}</div>
+                                                  )}
+                                              </div>
+                                              <div className="flex-1 min-w-[120px]">
+                                                  <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wide mb-1">Dimensions</div>
+                                                  {isEditingMode ? (
+                                                      <input 
+                                                          value={part.dimensions} 
+                                                          onChange={(e) => {
+                                                              const newList = [...generatedPlan.cutList];
+                                                              newList[i].dimensions = e.target.value;
+                                                              setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                          }}
+                                                          className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500 font-mono text-slate-600"
+                                                      />
+                                                  ) : (
+                                                      <div className="font-mono text-slate-600 break-words">{part.dimensions}</div>
+                                                  )}
+                                              </div>
+                                              <div className="flex-1 min-w-[120px]">
+                                                  <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wide mb-1">Material</div>
+                                                  {isEditingMode ? (
+                                                      <input 
+                                                          value={part.material} 
+                                                          onChange={(e) => {
+                                                              const newList = [...generatedPlan.cutList];
+                                                              newList[i].material = e.target.value;
+                                                              setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                          }}
+                                                          className="w-full border-b border-amber-300 focus:outline-none focus:border-amber-500 text-slate-600"
+                                                      />
+                                                  ) : (
+                                                      <div className="text-slate-600 break-words">{part.material}</div>
+                                                  )}
+                                              </div>
+                                              {isEditingMode && (
+                                                  <div className="flex items-center justify-end sm:justify-center shrink-0">
+                                                      <button 
+                                                          onClick={() => {
+                                                              const newList = [...generatedPlan.cutList];
+                                                              newList.splice(i, 1);
+                                                              setGeneratedPlan({...generatedPlan, cutList: newList});
+                                                          }}
+                                                          className="text-red-400 hover:text-red-500 p-1"
+                                                      >
+                                                          <Trash2 size={18} />
+                                                      </button>
+                                                  </div>
+                                              )}
+                                          </div>
+                                      ))}
                                   </div>
                               </div>
 
@@ -1021,6 +1082,53 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
                                               </div>
                                           </div>
                                       ))}
+                                  </div>
+                              </div>
+
+                              {/* AI Chat Session */}
+                              <div className="mt-8 pt-8 border-t border-slate-200">
+                                  <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                      <MessageSquare size={18} className="text-blue-500" /> Discuss Plan with AI
+                                  </h3>
+                                  <div className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col h-80">
+                                      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                                          {chatMessages.length === 0 ? (
+                                              <div className="flex items-center justify-center h-full text-slate-400 italic text-sm">
+                                                  Ask for assembly tips, alternative joints, or finishing ideas.
+                                              </div>
+                                          ) : (
+                                              chatMessages.map((msg, idx) => (
+                                                  <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                                      <div className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm ${msg.role === 'user' ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-800'}`}>
+                                                          {msg.text}
+                                                      </div>
+                                                  </div>
+                                              ))
+                                          )}
+                                          {isChatting && (
+                                              <div className="flex justify-start">
+                                                  <div className="bg-slate-100 rounded-2xl px-4 py-2 text-sm text-slate-500 flex items-center gap-2">
+                                                      <Loader2 size={14} className="animate-spin" /> Thinking...
+                                                  </div>
+                                              </div>
+                                          )}
+                                      </div>
+                                      <div className="p-3 border-t border-slate-100 bg-slate-50 flex gap-2 rounded-b-xl">
+                                          <input 
+                                              value={chatInput}
+                                              onChange={(e) => setChatInput(e.target.value)}
+                                              onKeyDown={(e) => e.key === 'Enter' && handleSendChat()}
+                                              placeholder="Ask a question..."
+                                              className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-500"
+                                          />
+                                          <button 
+                                              onClick={handleSendChat}
+                                              disabled={isChatting || !chatInput.trim()}
+                                              className="bg-amber-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-amber-700 disabled:opacity-50"
+                                          >
+                                              Send
+                                          </button>
+                                      </div>
                                   </div>
                               </div>
                           </div>

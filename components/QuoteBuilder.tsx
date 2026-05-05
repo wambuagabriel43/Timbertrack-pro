@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Quote, QuoteItem } from '../types';
-import { Plus, Trash2, Upload, FileText, Send, Printer, Save } from 'lucide-react';
+import { Plus, Trash2, Upload, FileText, Send, Printer, Save, Sparkles, Loader2, X } from 'lucide-react';
 import { db, storage } from '../firebase';
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { useCurrency } from '../contexts/CurrencyContext';
+import { GoogleGenAI } from '@google/genai';
 
 interface QuoteBuilderProps {
   existingQuote?: Quote;
@@ -15,6 +16,9 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
   const { formatMoney } = useCurrency();
   const [loading, setLoading] = useState(false);
   
+  // Default Standard Logo (Kids Furniture)
+  const STANDARD_LOGO = "https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&q=80&w=200&h=200";
+
   // Quote State
   const [quote, setQuote] = useState<Partial<Quote>>(existingQuote || {
     date: new Date().toISOString().split('T')[0],
@@ -30,12 +34,16 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     clientName: '',
     clientPhone: '',
     clientEmail: '',
+    notes: '',
     kraPin: '',
-    vatNumber: ''
+    vatNumber: '',
+    logoUrl: STANDARD_LOGO,
+    logoSize: 80,
+    printFontSize: 14
   });
 
   const [logoFile, setLogoFile] = useState<File | null>(null);
-  const [logoPreview, setLogoPreview] = useState<string | null>(existingQuote?.logoUrl || null);
+  const [logoPreview, setLogoPreview] = useState<string | null>(existingQuote?.logoUrl || STANDARD_LOGO);
 
   // Item State
   const [newItem, setNewItem] = useState<Partial<QuoteItem>>({
@@ -45,6 +53,60 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     taxable: true
   });
   const [itemImage, setItemImage] = useState<File | null>(null);
+  const [sortOrder, setSortOrder] = useState<'none' | 'asc' | 'desc'>('none');
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+
+  // AI Import State
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [isAiProcessing, setIsAiProcessing] = useState(false);
+
+  const handleAiGenerate = async () => {
+    if (!aiPrompt.trim()) return;
+    setIsAiProcessing(true);
+    try {
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+      const prompt = `
+        Parse the following text and extract quote/estimate items. 
+        Resolve shorthand like "sh. 42,000" to currency numbers. Assume total cost = unit price * quantity, OR assume the price is unit price. Use your best judgment.
+        If a price is not provided, use 0. If quantity is not explicitly set, use 1 or what comes out of context.
+        Return a STRICT JSON array where each object has "description" (string), "quantity" (number), and "unitPrice" (number). 
+        Do not use markdown formatting around the JSON string. Ensure it is purely parseable JSON.
+        Here is the text:
+        ${aiPrompt}
+      `;
+      
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt
+      });
+
+      let responseText = response.text || '[]';
+      responseText = responseText.replace(/```json/gi, '').replace(/```/g, '').trim();
+      const parsedItems = JSON.parse(responseText);
+      
+      const newItems: QuoteItem[] = parsedItems.map((item: { description?: string, quantity?: number, unitPrice?: number }) => ({
+        id: crypto.randomUUID(),
+        description: item.description || 'Unknown Item',
+        quantity: typeof item.quantity === 'number' ? item.quantity : 1,
+        unitPrice: typeof item.unitPrice === 'number' ? item.unitPrice : 0,
+        taxable: true,
+      }));
+
+      setQuote(prev => ({
+        ...prev,
+        items: [...(prev.items || []), ...newItems]
+      }));
+
+      setIsAiModalOpen(false);
+      setAiPrompt('');
+    } catch (e) {
+      console.error(e);
+      alert('Failed to parse AI response. Please check your text and try again.');
+    } finally {
+      setIsAiProcessing(false);
+    }
+  };
 
   // Calculations
   useEffect(() => {
@@ -79,10 +141,13 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
       const storageRef = ref(storage, `quotes/items/${Date.now()}_${itemImage.name}`);
       const uploadTask = await uploadBytesResumable(storageRef, itemImage);
       imageUrl = await getDownloadURL(uploadTask.ref);
+    } else if (editingItemId) {
+      const existingItem = quote.items?.find((i) => i.id === editingItemId);
+      if (existingItem?.imageUrl) imageUrl = existingItem.imageUrl;
     }
 
     const item: QuoteItem = {
-      id: crypto.randomUUID(),
+      id: editingItemId || crypto.randomUUID(),
       description: newItem.description,
       quantity: newItem.quantity || 1,
       unitPrice: newItem.unitPrice,
@@ -90,14 +155,38 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
       imageUrl
     };
 
-    setQuote(prev => ({
-      ...prev,
-      items: [...(prev.items || []), item]
-    }));
+    setQuote(prev => {
+      let updatedItems = prev.items || [];
+      if (editingItemId) {
+        updatedItems = updatedItems.map((i) => (i.id === editingItemId ? item : i));
+      } else {
+        updatedItems = [...updatedItems, item];
+      }
+      return { ...prev, items: updatedItems }
+    });
 
-    setNewItem({ description: '', quantity: 1, unitPrice: 0, taxable: true });
+    setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable }));
     setItemImage(null);
+    setEditingItemId(null);
     setLoading(false);
+  };
+
+  const handleEditItem = (item: QuoteItem) => {
+    setEditingItemId(item.id);
+    setNewItem({
+      description: item.description,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      taxable: item.taxable
+    });
+    setItemImage(null);
+    // Optionally alert the user that image needs re-uploading if they want to change it.
+  };
+
+  const handleCancelEdit = () => {
+    setEditingItemId(null);
+    setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable }));
+    setItemImage(null);
   };
 
   const handleRemoveItem = (id: string) => {
@@ -150,12 +239,25 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     // For now, we'll generate a WhatsApp message with payment instructions.
     const message = `Hello ${quote.clientName}, please find your quote for ${formatMoney(quote.total || 0)}. \n\nTo pay via M-Pesa:\nPaybill: 123456\nAccount: QUOTE-${Date.now().toString().slice(-4)}\nAmount: ${quote.total}\n\nOr click here to pay: https://timbertrack.app/pay/${quote.id}`;
     const url = `https://wa.me/${quote.clientPhone}?text=${encodeURIComponent(message)}`;
-    window.open(url, '_blank');
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   };
 
   const handlePrint = () => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
+    const iframe = document.createElement('iframe');
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    document.body.appendChild(iframe);
+    
+    const printWindow = iframe.contentWindow;
+    if (!printWindow) {
+      alert("Print failed to initialize.");
+      document.body.removeChild(iframe);
+      return;
+    }
 
     const html = `
       <!DOCTYPE html>
@@ -163,9 +265,13 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
       <head>
         <title>Quote #${quote.id || 'Draft'}</title>
         <style>
-          body { font-family: 'Inter', sans-serif; padding: 40px; color: #1e293b; }
+          body { font-family: 'Inter', sans-serif; padding: 40px; color: #1e293b; background: white; font-size: ${quote.printFontSize || 14}px; }
+          @media print {
+            @page { margin: 0; }
+            body { margin: 1.6cm; padding: 0; }
+          }
           .header { display: flex; justify-content: space-between; margin-bottom: 40px; }
-          .logo { max-height: 80px; margin-bottom: 10px; }
+          .logo { max-height: ${quote.logoSize || 80}px; margin-bottom: 10px; }
           .title { font-size: 32px; font-weight: bold; color: #0f172a; }
           .meta { color: #64748b; font-size: 14px; }
           .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-bottom: 40px; }
@@ -197,10 +303,10 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
         <div class="grid">
           <div class="box">
             <h3>Bill To</h3>
-            <p>${quote.clientName}</p>
-            <p>${quote.clientPhone}</p>
-            <p>${quote.clientEmail}</p>
-            <p>${quote.clientAddress}</p>
+            ${quote.clientName ? `<p>${quote.clientName}</p>` : ''}
+            ${quote.clientPhone ? `<p>${quote.clientPhone}</p>` : ''}
+            ${quote.clientEmail ? `<p>${quote.clientEmail}</p>` : ''}
+            ${quote.clientAddress ? `<p>${quote.clientAddress}</p>` : ''}
           </div>
           <div class="box">
             <h3>Details</h3>
@@ -215,19 +321,24 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
               <th>Description</th>
               <th>Qty</th>
               <th>Unit Price</th>
-              <th>Tax</th>
+              ${quote.taxEnabled ? '<th>Tax</th>' : ''}
               <th style="text-align: right;">Total</th>
             </tr>
           </thead>
           <tbody>
-            ${(quote.items || []).map(item => `
+            ${[...(quote.items || [])].sort((a, b) => {
+              if (sortOrder === 'none') return 0;
+              const costA = a.quantity * a.unitPrice;
+              const costB = b.quantity * b.unitPrice;
+              return sortOrder === 'asc' ? costA - costB : costB - costA;
+            }).map(item => `
               <tr>
                 <td>
                   <strong>${item.description}</strong>
                 </td>
                 <td>${item.quantity}</td>
                 <td>${formatMoney(item.unitPrice)}</td>
-                <td>${item.taxable ? '16%' : '-'}</td>
+                ${quote.taxEnabled ? `<td>${item.taxable ? '16%' : '-'}</td>` : ''}
                 <td style="text-align: right;">${formatMoney(item.quantity * item.unitPrice)}</td>
               </tr>
             `).join('')}
@@ -256,15 +367,25 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
           <p>${quote.terms || 'No terms specified.'}</p>
         </div>
         
-        <script>
-          window.onload = () => window.print();
-        </script>
+        ${quote.notes ? `
+        <div class="terms" style="margin-top: 20px;">
+          <h3>Notes</h3>
+          <p>${quote.notes}</p>
+        </div>
+        ` : ''}
       </body>
       </html>
     `;
 
+    printWindow.document.open();
     printWindow.document.write(html);
     printWindow.document.close();
+
+    setTimeout(() => {
+      printWindow.focus();
+      printWindow.print();
+      setTimeout(() => document.body.removeChild(iframe), 1000);
+    }, 500);
   };
 
   return (
@@ -331,7 +452,16 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
 
           {/* Items Section */}
           <div>
-            <h3 className="font-bold text-slate-800 mb-4">Quote Items</h3>
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold text-slate-800">Quote Items</h3>
+              <button
+                onClick={() => setIsAiModalOpen(true)}
+                className="flex items-center gap-2 px-3 py-1.5 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg text-sm font-medium transition-colors"
+                title="Generate items from text using AI"
+              >
+                <Sparkles size={14} /> AI Import
+              </button>
+            </div>
             
             {/* Add Item Form */}
             <div className="bg-white border border-slate-200 p-4 rounded-lg mb-4 shadow-sm">
@@ -350,8 +480,8 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                      <input 
                        type="number" 
                        className="input-field" 
-                       value={newItem.quantity}
-                       onChange={e => setNewItem({...newItem, quantity: parseFloat(e.target.value)})}
+                       value={newItem.quantity === undefined || Number.isNaN(newItem.quantity) || newItem.quantity === 0 ? '' : newItem.quantity}
+                       onChange={e => setNewItem({...newItem, quantity: e.target.value ? (parseFloat(e.target.value) || 0) : 0})}
                      />
                   </div>
                   <div className="md:col-span-3">
@@ -359,8 +489,8 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                      <input 
                        type="number" 
                        className="input-field" 
-                       value={newItem.unitPrice}
-                       onChange={e => setNewItem({...newItem, unitPrice: parseFloat(e.target.value)})}
+                       value={newItem.unitPrice === undefined || Number.isNaN(newItem.unitPrice) || newItem.unitPrice === 0 ? '' : newItem.unitPrice}
+                       onChange={e => setNewItem({...newItem, unitPrice: e.target.value ? (parseFloat(e.target.value) || 0) : 0})}
                      />
                   </div>
                   <div className="md:col-span-2">
@@ -369,31 +499,62 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                        disabled={loading}
                        className="w-full bg-amber-600 text-white py-2 rounded-lg hover:bg-amber-700 flex justify-center items-center gap-1"
                      >
-                       <Plus size={16} /> Add
+                       <Plus size={16} /> {editingItemId ? 'Save' : 'Add'}
                      </button>
                   </div>
                </div>
-               <div className="mt-3 flex items-center gap-4">
-                  <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer">
-                     <input 
-                       type="checkbox" 
-                       checked={newItem.taxable}
-                       onChange={e => setNewItem({...newItem, taxable: e.target.checked})}
-                       className="rounded text-amber-600 focus:ring-amber-500"
-                     />
-                     Taxable (VAT)
-                  </label>
-                  <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer hover:text-amber-600">
-                     <Upload size={14} />
-                     {itemImage ? 'Image Selected' : 'Attach Image'}
-                     <input type="file" className="hidden" onChange={e => e.target.files && setItemImage(e.target.files[0])} />
-                  </label>
+               <div className="mt-3 flex items-center justify-between">
+                 <div className="flex items-center gap-4">
+                   <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer">
+                      <input 
+                        type="checkbox" 
+                        checked={newItem.taxable}
+                        onChange={e => setNewItem({...newItem, taxable: e.target.checked})}
+                        className="rounded text-amber-600 focus:ring-amber-500"
+                      />
+                      Taxable (VAT)
+                   </label>
+                   <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer hover:text-amber-600">
+                      <Upload size={14} />
+                      {itemImage ? 'Image Selected' : 'Attach Image'}
+                      <input type="file" className="hidden" onChange={e => e.target.files && setItemImage(e.target.files[0])} />
+                   </label>
+                 </div>
+                 {editingItemId && (
+                   <button onClick={handleCancelEdit} className="text-sm text-slate-500 hover:text-slate-800">
+                     Cancel Edit
+                   </button>
+                 )}
                </div>
             </div>
 
+            {/* Sort Controls */}
+            {(quote.items || []).length > 1 && (
+              <div className="flex justify-end gap-2 mb-2 items-center text-sm">
+                <span className="text-slate-500">Sort by Cost:</span>
+                <button 
+                  onClick={() => setSortOrder(sortOrder === 'asc' ? 'none' : 'asc')} 
+                  className={`px-2 py-1 rounded border ${sortOrder === 'asc' ? 'bg-amber-50 border-amber-200 text-amber-700' : 'text-slate-600 hover:bg-slate-50'}`}
+                >
+                  Asc ⬆
+                </button>
+                <button 
+                  onClick={() => setSortOrder(sortOrder === 'desc' ? 'none' : 'desc')} 
+                  className={`px-2 py-1 rounded border ${sortOrder === 'desc' ? 'bg-amber-50 border-amber-200 text-amber-700' : 'text-slate-600 hover:bg-slate-50'}`}
+                >
+                  Desc ⬇
+                </button>
+              </div>
+            )}
+
             {/* Items List */}
             <div className="space-y-2">
-               {(quote.items || []).map((item, idx) => (
+               {[...(quote.items || [])].sort((a, b) => {
+                 if (sortOrder === 'none') return 0;
+                 const costA = a.quantity * a.unitPrice;
+                 const costB = b.quantity * b.unitPrice;
+                 return sortOrder === 'asc' ? costA - costB : costB - costA;
+               }).map((item, idx) => (
                  <div key={item.id} className="flex items-center justify-between p-4 bg-white border border-slate-100 rounded-lg hover:border-slate-300 transition-colors group">
                     <div className="flex items-center gap-4">
                        <span className="text-slate-400 font-mono text-xs w-6">{idx + 1}</span>
@@ -408,7 +569,10 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                     </div>
                     <div className="flex items-center gap-4">
                        <span className="font-bold text-slate-700">{formatMoney(item.quantity * item.unitPrice)}</span>
-                       <button onClick={() => handleRemoveItem(item.id)} className="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                       <button onClick={() => handleEditItem(item)} className="text-slate-300 hover:text-indigo-500 opacity-0 group-hover:opacity-100 transition-opacity" title="Edit Item">
+                          <FileText size={16} />
+                       </button>
+                       <button onClick={() => handleRemoveItem(item.id)} className="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity" title="Remove Item">
                           <Trash2 size={16} />
                        </button>
                     </div>
@@ -471,6 +635,31 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                       value={quote.validUntil}
                       onChange={e => setQuote({...quote, validUntil: e.target.value})}
                     />
+                 </div>
+                 
+                 <div className="border-t border-slate-100 pt-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                       <span className="text-sm text-slate-600">Logo Size</span>
+                       <input 
+                         type="range"
+                         min="40"
+                         max="160"
+                         className="w-32"
+                         value={quote.logoSize || 80}
+                         onChange={e => setQuote({...quote, logoSize: parseInt(e.target.value)})}
+                       />
+                    </div>
+                    <div className="flex items-center justify-between">
+                       <span className="text-sm text-slate-600">Font Size</span>
+                       <input 
+                         type="range"
+                         min="10"
+                         max="20"
+                         className="w-32"
+                         value={quote.printFontSize || 14}
+                         onChange={e => setQuote({...quote, printFontSize: parseInt(e.target.value)})}
+                       />
+                    </div>
                  </div>
                  
                  <div className="border-t border-slate-100 pt-4">
@@ -559,6 +748,58 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
         </div>
       </div>
       
+      {/* AI Generate Modal */}
+      {isAiModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
+              <h2 className="font-bold text-slate-800 flex items-center gap-2">
+                <Sparkles size={18} className="text-indigo-600" />
+                Generate Items from Text
+              </h2>
+              <button 
+                onClick={() => setIsAiModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 bg-white rounded-full p-1 border border-slate-200"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            
+            <div className="p-4 flex-1 overflow-y-auto">
+              <p className="text-sm text-slate-600 mb-4">
+                Paste your list of items, materials, or estimate requirements below. 
+                AI will extract the descriptions, quantities, and prices to build your quote line items.
+              </p>
+              
+              <textarea 
+                className="w-full h-64 p-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono text-sm resize-none"
+                placeholder={"Example:\n\n1. Grey 3 seater sofa with 4 throw pillows sh. 42,000\n2. 1 seater sofa ( 2) sh. 28,000\n3. Privacy Glass partition"}
+                value={aiPrompt}
+                onChange={e => setAiPrompt(e.target.value)}
+              />
+            </div>
+            
+            <div className="p-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-3">
+              <button
+                onClick={() => setIsAiModalOpen(false)}
+                className="px-4 py-2 text-slate-600 font-medium hover:bg-slate-200 rounded-lg transition-colors"
+                disabled={isAiProcessing}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleAiGenerate}
+                disabled={!aiPrompt.trim() || isAiProcessing}
+                className="px-6 py-2 bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2 transition-colors shadow-sm"
+              >
+                {isAiProcessing ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+                {isAiProcessing ? 'Generating...' : 'Generate Line Items'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <style>{`
         .input-field {
           width: 100%;

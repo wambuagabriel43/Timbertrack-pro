@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { LaborLog, Project, User, ProjectTask, DailyActivity } from '../types';
 import { Plus, ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, Check, Info, X } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { collection, query, where, onSnapshot, addDoc, deleteDoc, doc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 
 interface TimeTrackerProps {
   project: Project;
@@ -42,7 +42,7 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
   });
 
   // --- TASK FORM STATE ---
-  const [newTask, setNewTask] = useState(() => ({
+  const [newTask, setNewTask] = useState<{id?: string, title: string, startDate: string, endDate: string, color: string}>(() => ({
     title: PRESET_TASKS[0].label,
     startDate: new Date().toISOString().split('T')[0],
     endDate: new Date(new Date().getTime() + 86400000 * 2).toISOString().split('T')[0], // +2 days default
@@ -50,7 +50,7 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
   }));
 
   // --- ACTIVITY FORM STATE ---
-  const [newActivity, setNewActivity] = useState<{type: 'Planned' | 'Actual', description: string}>({
+  const [newActivity, setNewActivity] = useState<{id?: string, type: 'Planned' | 'Actual', description: string}>({
     type: 'Planned',
     description: ''
   });
@@ -111,14 +111,22 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await addDoc(collection(db, 'project_tasks'), {
-        projectId: project.id,
-        ...newTask,
-        status: 'Planned'
-      });
+      if (newTask.id) {
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { id, ...updateData } = newTask;
+        await updateDoc(doc(db, 'project_tasks', newTask.id), {
+          ...updateData
+        });
+      } else {
+        await addDoc(collection(db, 'project_tasks'), {
+          projectId: project.id,
+          ...newTask,
+          status: 'Planned'
+        });
+      }
       setIsTaskModalOpen(false);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'project_tasks');
+      handleFirestoreError(err, newTask.id ? OperationType.UPDATE : OperationType.CREATE, 'project_tasks');
     }
   };
 
@@ -126,6 +134,7 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
     if(confirm("Remove this scheduled task?")) {
       try {
         await deleteDoc(doc(db, 'project_tasks', taskId));
+        setIsTaskModalOpen(false);
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `project_tasks/${taskId}`);
       }
@@ -153,18 +162,25 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
     if (!selectedDate) return;
     
     try {
-      await addDoc(collection(db, 'daily_activities'), {
-        projectId: project.id,
-        date: selectedDate,
-        type: newActivity.type,
-        description: newActivity.description,
-        userId: user.id,
-        userName: user.name
-      });
+      if (newActivity.id) {
+        await updateDoc(doc(db, 'daily_activities', newActivity.id), {
+          type: newActivity.type,
+          description: newActivity.description,
+        });
+      } else {
+        await addDoc(collection(db, 'daily_activities'), {
+          projectId: project.id,
+          date: selectedDate,
+          type: newActivity.type,
+          description: newActivity.description,
+          userId: user.id,
+          userName: user.name
+        });
+      }
       setNewActivity({ type: 'Planned', description: '' });
       setIsActivityModalOpen(false);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'daily_activities');
+      handleFirestoreError(err, newActivity.id ? OperationType.UPDATE : OperationType.CREATE, 'daily_activities');
     }
   };
 
@@ -172,6 +188,7 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
     if(confirm("Remove this activity?")) {
       try {
         await deleteDoc(doc(db, 'daily_activities', activityId));
+        setIsActivityModalOpen(false);
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `daily_activities/${activityId}`);
       }
@@ -211,6 +228,7 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
           className={`h-32 border border-slate-100 p-1 relative group hover:bg-slate-50 transition-colors cursor-pointer ${isToday ? 'bg-amber-50/50' : 'bg-white'}`}
           onClick={() => {
             setSelectedDate(dateStr);
+            setNewActivity({ type: 'Planned', description: '' });
             setIsActivityModalOpen(true);
           }}
         >
@@ -226,11 +244,13 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
                 key={act.id}
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleDeleteActivity(act.id);
+                  setSelectedDate(dateStr);
+                  setNewActivity({ id: act.id, type: act.type as 'Planned' | 'Actual', description: act.description });
+                  setIsActivityModalOpen(true);
                 }}
                 className={`text-[10px] px-1.5 py-0.5 rounded shadow-sm cursor-pointer hover:brightness-95 flex items-start gap-1
                   ${act.type === 'Planned' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-green-50 text-green-700 border border-green-200'}`}
-                title={`${act.type}: ${act.description} (${act.userName}) - Click to delete`}
+                title={`${act.type}: ${act.description} (${act.userName}) - Click to edit`}
               >
                 <span className="font-bold shrink-0">{act.type === 'Planned' ? 'P:' : 'A:'}</span>
                 <span className="truncate">{act.description}</span>
@@ -250,10 +270,17 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
                     ${isEnd ? 'rounded-r-md mr-0.5' : ''}
                     ${!isStart && !isEnd ? '' : ''}
                   `}
-                  title={`${task.title} (${task.startDate} - ${task.endDate})`}
+                  title={`${task.title} (${task.startDate} - ${task.endDate}) - Click to edit`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleDeleteTask(task.id);
+                    setNewTask({
+                      id: task.id,
+                      title: task.title,
+                      startDate: task.startDate,
+                      endDate: task.endDate,
+                      color: task.color || PRESET_TASKS[0].color
+                    });
+                    setIsTaskModalOpen(true);
                   }}
                 >
                   {isStart && <span className="font-bold mr-1">•</span>}
@@ -302,7 +329,15 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
             <span>Log Hours</span>
           </button>
           <button 
-            onClick={() => setIsTaskModalOpen(true)}
+            onClick={() => {
+              setNewTask({
+                title: PRESET_TASKS[0].label,
+                startDate: new Date().toISOString().split('T')[0],
+                endDate: new Date(new Date().getTime() + 86400000 * 2).toISOString().split('T')[0],
+                color: PRESET_TASKS[0].color
+              });
+              setIsTaskModalOpen(true);
+            }}
             className="flex items-center gap-2 px-4 py-2 bg-slate-900 text-white font-medium rounded-lg hover:bg-slate-800 transition-colors shadow-sm"
           >
             <Plus size={18} />
@@ -414,9 +449,18 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
                  </div>
                </div>
 
-               <div className="pt-2">
-                 <button type="submit" className="w-full bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-lg font-medium transition-colors">
-                   Add to Schedule
+               <div className="pt-2 flex gap-2">
+                 {newTask.id && (
+                   <button 
+                     type="button" 
+                     onClick={() => newTask.id && handleDeleteTask(newTask.id)}
+                     className="bg-red-50 hover:bg-red-100 text-red-600 px-4 rounded-lg font-medium transition-colors"
+                   >
+                     Delete
+                   </button>
+                 )}
+                 <button type="submit" className="flex-1 bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-lg font-medium transition-colors">
+                   Save Schedule
                  </button>
                </div>
              </form>
@@ -536,8 +580,17 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
                     onChange={e => setNewActivity({...newActivity, description: e.target.value})}
                   />
                 </div>
-                <div className="pt-2">
-                  <button type="submit" className="w-full bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-lg font-medium transition-colors">
+                <div className="pt-2 flex gap-2">
+                  {newActivity.id && (
+                    <button 
+                       type="button" 
+                       onClick={() => newActivity.id && handleDeleteActivity(newActivity.id)}
+                       className="bg-red-50 hover:bg-red-100 text-red-600 px-4 rounded-lg font-medium transition-colors"
+                    >
+                      Delete
+                    </button>
+                  )}
+                  <button type="submit" className="flex-1 bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-lg font-medium transition-colors">
                     Save Activity
                   </button>
                 </div>

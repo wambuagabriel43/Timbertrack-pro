@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, InventoryItem } from '../types';
-import { Search, Wrench, Box, Plus, Edit2, Trash2, X, AlertCircle, Package, ShoppingBag, Upload, Loader2, DollarSign, Printer } from 'lucide-react';
+import { Search, Wrench, Box, Plus, Edit2, Trash2, X, AlertCircle, Package, ShoppingBag, Upload, Loader2, DollarSign, Printer, Minus } from 'lucide-react';
 import { db, storage } from '../firebase';
 import { collection, query, onSnapshot, addDoc, updateDoc, deleteDoc, doc, orderBy } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
@@ -58,6 +58,7 @@ export const Inventory: React.FC<InventoryProps> = () => {
 
 
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [isAutoFilling, setIsAutoFilling] = useState(false);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -202,12 +203,58 @@ export const Inventory: React.FC<InventoryProps> = () => {
     }
   };
 
+  const handleUpdateQuantity = async (id: string, currentQuantity: number, change: number) => {
+    try {
+        const itemRef = doc(db, 'inventory', id);
+        const newQuantity = Math.max(0, currentQuantity + change);
+        await updateDoc(itemRef, { quantity: newQuantity });
+    } catch (err) {
+        console.error("Error updating quantity:", err);
+    }
+  };
+
   const handlePrintLabel = (item: InventoryItem) => {
       setLabelItem(item);
       // Wait for render then print
       setTimeout(() => {
           window.print();
       }, 500);
+  };
+
+  const handleAutoFillDescription = async () => {
+    if (!formData.imageUrl) return;
+    setIsAutoFilling(true);
+    try {
+        const response = await fetch(formData.imageUrl);
+        const blob = await response.blob();
+        
+        const reader = new FileReader();
+        reader.readAsDataURL(blob);
+        const base64Image = await new Promise<string>((resolve) => {
+            reader.onloadend = () => resolve(reader.result?.toString().split(',')[1] || '');
+        });
+
+        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+        const aiResponse = await ai.models.generateContent({
+            model: 'gemini-3-flash-preview',
+            contents: [{
+                role: 'user',
+                parts: [
+                    { text: 'Analyze this tool or inventory item. Provide a short, detailed description suitable for an inventory tracking system (max 2 sentences). Output ONLY the description text.' },
+                    { inlineData: { mimeType: blob.type, data: base64Image } }
+                ]
+            }]
+        });
+        
+        if (aiResponse.text) {
+            setFormData(prev => ({ ...prev, description: aiResponse.text?.trim() }));
+        }
+    } catch (error) {
+        console.error("Error auto-filling description:", error);
+        alert("Failed to auto-fill description. Make sure the image is accessible.");
+    } finally {
+        setIsAutoFilling(false);
+    }
   };
 
   // AI Catalogue Import
@@ -582,7 +629,7 @@ export const Inventory: React.FC<InventoryProps> = () => {
                             <td className="px-6 py-4 font-medium text-slate-800">
                                 <div className="flex items-center gap-3">
                                     <div className={`p-2 rounded-lg ${item.category === 'Tool' ? 'bg-amber-100 text-amber-700' : item.category === 'Shop Product' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'} overflow-hidden`}>
-                                        {item.category === 'Shop Product' && item.imageUrl ? (
+                                        {item.imageUrl ? (
                                             <img src={item.imageUrl} alt={item.name} referrerPolicy="no-referrer" className="w-8 h-8 object-cover rounded" />
                                         ) : (
                                             item.category === 'Tool' ? <Wrench size={16} /> : item.category === 'Shop Product' ? <ShoppingBag size={16} /> : <Box size={16} />
@@ -596,8 +643,27 @@ export const Inventory: React.FC<InventoryProps> = () => {
                             </td>
                             <td className="px-6 py-4 text-slate-600">{item.category}</td>
                             <td className="px-6 py-4 text-slate-600">{item.location || '-'}</td>
-                            <td className="px-6 py-4 font-medium">
-                                {item.quantity} <span className="text-xs text-slate-400 font-normal">{item.unit}</span>
+                            <td className="px-6 py-4">
+                                <div className="flex items-center gap-2">
+                                    <button 
+                                        onClick={(e) => { e.stopPropagation(); handleUpdateQuantity(item.id, item.quantity, -1); }}
+                                        className="p-1 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors bg-white border border-slate-200"
+                                        title="Decrease quantity"
+                                    >
+                                        <Minus size={14} />
+                                    </button>
+                                    <span className="font-medium text-slate-800 min-w-[2rem] text-center">
+                                        {item.quantity}
+                                    </span>
+                                    <button 
+                                        onClick={(e) => { e.stopPropagation(); handleUpdateQuantity(item.id, item.quantity, 1); }}
+                                        className="p-1 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors bg-white border border-slate-200"
+                                        title="Increase quantity"
+                                    >
+                                        <Plus size={14} />
+                                    </button>
+                                    <span className="text-xs text-slate-400 font-normal ml-1">{item.unit}</span>
+                                </div>
                             </td>
                             {activeTab === 'SHOP' && (
                                 <td className="px-6 py-4 font-medium text-slate-800">
@@ -774,7 +840,20 @@ export const Inventory: React.FC<InventoryProps> = () => {
                     )}
 
                     <div>
-                        <label className="block text-sm font-medium text-slate-700 mb-1">Description</label>
+                        <div className="flex justify-between items-center mb-1">
+                            <label className="block text-sm font-medium text-slate-700">Description</label>
+                            {formData.imageUrl && (
+                                <button
+                                    type="button"
+                                    onClick={handleAutoFillDescription}
+                                    disabled={isAutoFilling}
+                                    className="text-xs text-amber-600 hover:text-amber-700 font-medium flex items-center gap-1 disabled:opacity-50"
+                                >
+                                    {isAutoFilling ? <Loader2 size={12} className="animate-spin" /> : null}
+                                    Auto-fill from image
+                                </button>
+                            )}
+                        </div>
                         <textarea 
                             className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
                             placeholder="Product description..."
@@ -784,9 +863,8 @@ export const Inventory: React.FC<InventoryProps> = () => {
                         />
                     </div>
 
-                    {activeTab === 'SHOP' && (
-                        <div>
-                            <label className="block text-sm font-medium text-slate-700 mb-1">Product Image</label>
+                        <div className="mt-4">
+                            <label className="block text-sm font-medium text-slate-700 mb-1">Image (Optional)</label>
                             
                             <div className="space-y-3">
                                 {/* Image Preview Area */}
@@ -855,7 +933,6 @@ export const Inventory: React.FC<InventoryProps> = () => {
                                 </div>
                             </div>
                         </div>
-                    )}
 
                     <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Location (Optional)</label>
