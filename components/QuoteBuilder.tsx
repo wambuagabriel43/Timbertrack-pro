@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Quote, QuoteItem } from '../types';
-import { Plus, Trash2, Upload, FileText, Send, Printer, Save, Sparkles, Loader2, X } from 'lucide-react';
+import { Plus, Trash2, Upload, FileText, Send, Printer, Save, Sparkles, Loader2, X, Download } from 'lucide-react';
 import { db, storage } from '../firebase';
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { useCurrency } from '../contexts/CurrencyContext';
 import { GoogleGenAI } from '@google/genai';
+// @ts-ignore
+import html2pdf from 'html2pdf.js';
 
 interface QuoteBuilderProps {
   existingQuote?: Quote;
@@ -38,12 +40,13 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     kraPin: '',
     vatNumber: '',
     logoUrl: STANDARD_LOGO,
-    logoSize: 80,
+    logoSize: 250,
     printFontSize: 14
   });
 
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(existingQuote?.logoUrl || STANDARD_LOGO);
+  const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
 
   // Item State
   const [newItem, setNewItem] = useState<Partial<QuoteItem>>({
@@ -53,13 +56,13 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     taxable: true
   });
   const [itemImage, setItemImage] = useState<File | null>(null);
-  const [sortOrder, setSortOrder] = useState<'none' | 'asc' | 'desc'>('none');
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
 
   // AI Import State
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
   const [isAiProcessing, setIsAiProcessing] = useState(false);
+  const [isRewriting, setIsRewriting] = useState(false);
 
   const handleAiGenerate = async () => {
     if (!aiPrompt.trim()) return;
@@ -128,6 +131,26 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     if (e.target.files && e.target.files[0]) {
       setLogoFile(e.target.files[0]);
       setLogoPreview(URL.createObjectURL(e.target.files[0]));
+    }
+  };
+
+  const handleRewriteItemDescription = async () => {
+    if (!newItem.description) return;
+    setIsRewriting(true);
+    try {
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+      const prompt = `Rewrite the following quote line item description to be more professional, articulate, and appealing. Keep it concise. Ensure it is purely the rewritten description text without any markdown or quotes around it.\n\nDescription: ${newItem.description}`;
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt,
+      });
+      if (response.text) {
+        setNewItem(prev => ({ ...prev, description: response.text.trim() }));
+      }
+    } catch (err) {
+      console.error("Rewrite failed", err);
+    } finally {
+      setIsRewriting(false);
     }
   };
 
@@ -229,163 +252,245 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
   };
 
   // M-Pesa Integration Stub
-  const handleSendPaymentLink = () => {
-    if (!quote.clientPhone) {
-      alert("Please enter a client phone number first.");
-      return;
+ 
+  const executePrint = () => {
+    let printWindow = window.open('', '_blank');
+    if (printWindow) {
+      printWindow.document.write(getHTML());
+      printWindow.document.close();
+      printWindow.focus();
+      // wait for image to load before printing
+      setTimeout(() => {
+        printWindow.print();
+        printWindow.close();
+      }, 500);
+    } else {
+      const iframe = document.createElement('iframe');
+      iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+      document.body.appendChild(iframe);
+      const printWin = iframe.contentWindow;
+      if (printWin) {
+        printWin.document.open();
+        printWin.document.write(getHTML());
+        printWin.document.close();
+        setTimeout(() => {
+          printWin.focus();
+          printWin.print();
+          setTimeout(() => document.body.removeChild(iframe), 1000);
+        }, 500);
+      }
     }
-    
-    // In a real app, this would generate a unique payment link.
-    // For now, we'll generate a WhatsApp message with payment instructions.
-    const message = `Hello ${quote.clientName}, please find your quote for ${formatMoney(quote.total || 0)}. \n\nTo pay via M-Pesa:\nPaybill: 123456\nAccount: QUOTE-${Date.now().toString().slice(-4)}\nAmount: ${quote.total}\n\nOr click here to pay: https://timbertrack.app/pay/${quote.id}`;
-    const url = `https://wa.me/${quote.clientPhone}?text=${encodeURIComponent(message)}`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.target = '_blank';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
   };
 
-  const handlePrint = () => {
-    const iframe = document.createElement('iframe');
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
-    document.body.appendChild(iframe);
-    
-    const printWindow = iframe.contentWindow;
-    if (!printWindow) {
-      alert("Print failed to initialize.");
-      document.body.removeChild(iframe);
-      return;
-    }
+  const executeDownloadPdf = () => {
+    const clientNameFormatted = quote.clientName ? quote.clientName.trim().replace(/[^a-zA-Z0-9]/g, '_') : 'Draft';
+    const opt = {
+      margin:       0,
+      filename:     `Quotation_${clientNameFormatted}.pdf`,
+      image:        { type: 'jpeg', quality: 0.98 },
+      html2canvas:  { scale: 2, useCORS: true, windowWidth: 800 },
+      jsPDF:        { unit: 'in', format: 'a4', orientation: 'portrait' }
+    };
 
-    const html = `
+    const tempDiv = document.createElement('div');
+    const htmlContent = getHTML();
+    const styleMatch = htmlContent.match(/<style>([\s\S]*?)<\/style>/);
+    const bodyMatch = htmlContent.match(/<body>([\s\S]*?)<\/body>/);
+    
+    if (styleMatch && bodyMatch) {
+       tempDiv.innerHTML = `<style>
+         ${styleMatch[1]}
+         .pdf-wrapper { width: 800px; padding: 40px; background: white; color: #1e293b; font-family: 'Inter', sans-serif; font-size: ${quote.printFontSize || 14}px; box-sizing: border-box; }
+         .pdf-wrapper .logo-container { text-align: center; margin-bottom: 30px; }
+         .pdf-wrapper .logo { max-height: ${quote.logoSize || 250}px; max-width: 100%; object-fit: contain; }
+         .pdf-wrapper .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 40px; }
+         .pdf-wrapper .header-left h2 { margin: 0 0 10px 0; font-size: 24px; color: #0f172a; }
+         .pdf-wrapper .header-left p { margin: 5px 0; font-size: 18px; color: #1e293b; }
+         .pdf-wrapper .header-right { text-align: left; margin-left: auto; width: 35%; }
+         .pdf-wrapper .header-right h1 { margin: 0 0 15px 0; font-size: 36px; font-weight: bold; color: #0f172a; letter-spacing: 1px; }
+         .pdf-wrapper .header-right p { margin: 5px 0; font-size: 18px; color: #1e293b; }
+         .pdf-wrapper table { width: 100%; border-collapse: collapse; margin-bottom: 40px; border: 1px solid #e2e8f0; }
+         .pdf-wrapper th { text-align: left; padding: 16px; background: #f8fafc; font-weight: bold; border: 1px solid #e2e8f0; color: #0f172a; }
+         .pdf-wrapper td { padding: 16px; border: 1px solid #e2e8f0; vertical-align: top; }
+         .pdf-wrapper .bottom-section { display: flex; justify-content: space-between; margin-top: 40px; align-items: flex-start; }
+         .pdf-wrapper .payment-terms { width: 50%; font-size: 14px; }
+         .pdf-wrapper .payment-terms h4 { margin: 0 0 5px 0; text-decoration: underline; font-weight: bold; }
+         .pdf-wrapper .payment-terms p { margin: 0; line-height: 1.4; white-space: pre-wrap; color: #1e293b; }
+         .pdf-wrapper .thank-you { margin-top: 30px; font-size: 14px; color: #1e293b; }
+         .pdf-wrapper .totals-section { width: 40%; text-align: right; }
+         .pdf-wrapper .totals-section table { width: 100%; border: none; margin-bottom: 0; }
+         .pdf-wrapper .totals-section td { padding: 8px; border: none; font-size: 18px; text-align: left; }
+         .pdf-wrapper .totals-section td:last-child { text-align: right; font-weight: bold; }
+         .pdf-wrapper .grand-total-label { font-size: 20px; font-weight: bold; text-align: left; }
+         .pdf-wrapper .grand-total-amount { font-size: 20px; font-weight: bold; text-align: right; }
+       </style>
+       <div class="pdf-wrapper">${bodyMatch[1]}</div>`;
+    } else {
+       tempDiv.innerHTML = htmlContent;
+    }
+    
+    tempDiv.style.position = 'absolute';
+    tempDiv.style.top = '0';
+    tempDiv.style.left = '0';
+    tempDiv.style.zIndex = '-9999';
+    tempDiv.style.width = '800px';
+    document.body.appendChild(tempDiv);
+    
+    html2pdf().set(opt).from(tempDiv).save().then(() => {
+       document.body.removeChild(tempDiv);
+    });
+  };
+
+  const getSortedItems = () => {
+    return [...(quote.items || [])].sort((a, b) => {
+      const getGroup = (desc: string) => {
+        const lowerDesc = (desc || '').toLowerCase();
+        if (lowerDesc.includes('installation') || lowerDesc.includes('assembl') || lowerDesc.includes('labour') || lowerDesc.includes('labor')) return 2;
+        if (lowerDesc.includes('transport') || lowerDesc.includes('logistic')) return 1;
+        return 0;
+      };
+
+      const groupA = getGroup(a.description);
+      const groupB = getGroup(b.description);
+
+      if (groupA !== groupB) {
+        return groupA - groupB; 
+      }
+
+      const costA = a.quantity * a.unitPrice;
+      const costB = b.quantity * b.unitPrice;
+      return costB - costA;
+    });
+  };
+
+  const getHTML = () => {
+    let finalLogoSrc = '';
+    if (logoPreview && logoPreview.startsWith('blob:')) {
+      finalLogoSrc = logoPreview;
+    } else if (logoPreview || quote.logoUrl) {
+      finalLogoSrc = `/api/proxy-file?url=${encodeURIComponent((logoPreview || quote.logoUrl) as string)}`;
+    }
+    const clientNameFormatted = quote.clientName ? quote.clientName.trim().replace(/[^a-zA-Z0-9]/g, '_') : 'Draft';
+    return `
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Quote #${quote.id || 'Draft'}</title>
+        <title>Quotation_${clientNameFormatted}</title>
         <style>
           body { font-family: 'Inter', sans-serif; padding: 40px; color: #1e293b; background: white; font-size: ${quote.printFontSize || 14}px; }
           @media print {
             @page { margin: 0; }
             body { margin: 1.6cm; padding: 0; }
           }
-          .header { display: flex; justify-content: space-between; margin-bottom: 40px; }
-          .logo { max-height: ${quote.logoSize || 80}px; margin-bottom: 10px; }
-          .title { font-size: 32px; font-weight: bold; color: #0f172a; }
-          .meta { color: #64748b; font-size: 14px; }
-          .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-bottom: 40px; }
-          .box { background: #f8fafc; padding: 20px; border-radius: 8px; }
-          .box h3 { margin: 0 0 10px 0; font-size: 14px; text-transform: uppercase; color: #64748b; }
-          .box p { margin: 0; font-weight: 500; }
-          table { width: 100%; border-collapse: collapse; margin-bottom: 40px; }
-          th { text-align: left; padding: 12px; background: #f1f5f9; font-size: 12px; text-transform: uppercase; color: #64748b; }
-          td { padding: 12px; border-bottom: 1px solid #e2e8f0; }
-          .totals { margin-left: auto; width: 300px; }
-          .total-row { display: flex; justify-content: space-between; padding: 8px 0; }
-          .grand-total { font-size: 20px; font-weight: bold; border-top: 2px solid #0f172a; padding-top: 12px; margin-top: 12px; }
-          .terms { margin-top: 60px; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 20px; }
+          .logo-container { text-align: center; margin-bottom: 30px; }
+          .logo { max-height: ${quote.logoSize || 250}px; max-width: 100%; object-fit: contain; }
+          .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 40px; }
+          .header-left h2 { margin: 0 0 10px 0; font-size: 24px; color: #0f172a; }
+          .header-left p { margin: 5px 0; font-size: 18px; color: #1e293b; }
+          .header-right { text-align: left; margin-left: auto; width: 35%; }
+          .header-right h1 { margin: 0 0 15px 0; font-size: 36px; font-weight: bold; color: #0f172a; letter-spacing: 1px; }
+          .header-right p { margin: 5px 0; font-size: 18px; color: #1e293b; }
+
+          table { width: 100%; border-collapse: collapse; margin-bottom: 40px; border: 1px solid #e2e8f0; }
+          th { text-align: left; padding: 16px; background: #f8fafc; font-weight: bold; border: 1px solid #e2e8f0; color: #0f172a; }
+          td { padding: 16px; border: 1px solid #e2e8f0; vertical-align: top; }
+
+          .bottom-section { display: flex; justify-content: space-between; margin-top: 40px; align-items: flex-start; }
+          .payment-terms { width: 50%; font-size: 14px; }
+          .payment-terms h4 { margin: 0 0 5px 0; text-decoration: underline; font-weight: bold; }
+          .payment-terms p { margin: 0; line-height: 1.4; white-space: pre-wrap; color: #1e293b; }
+          .thank-you { margin-top: 30px; font-size: 14px; color: #1e293b; }
+
+          .totals-section { width: 40%; text-align: right; }
+          .totals-section table { width: 100%; border: none; margin-bottom: 0; }
+          .totals-section td { padding: 8px; border: none; font-size: 18px; text-align: left; }
+          .totals-section td:last-child { text-align: right; font-weight: bold; }
+          
+          .grand-total-label { font-size: 20px; font-weight: bold; text-align: left; }
+          .grand-total-amount { font-size: 20px; font-weight: bold; text-align: right; }
         </style>
       </head>
       <body>
-        <div class="header">
-          <div>
-            ${quote.logoUrl ? `<img src="${quote.logoUrl}" class="logo" />` : ''}
-            <div class="title">Quotation</div>
-            <div class="meta">#${quote.id ? quote.id.slice(0, 8).toUpperCase() : 'DRAFT'}</div>
-          </div>
-          <div style="text-align: right;">
-            <p><strong>Date:</strong> ${new Date(quote.date || '').toLocaleDateString()}</p>
-            <p><strong>Valid Until:</strong> ${new Date(quote.validUntil || '').toLocaleDateString()}</p>
-          </div>
+        <div class="logo-container">
+          ${finalLogoSrc ? `<img src="${finalLogoSrc}" class="logo" crossorigin="anonymous" referrerpolicy="no-referrer" />` : ''}
         </div>
 
-        <div class="grid">
-          <div class="box">
-            <h3>Bill To</h3>
+        <div class="header">
+          <div class="header-left">
+            <h2>To:</h2>
             ${quote.clientName ? `<p>${quote.clientName}</p>` : ''}
             ${quote.clientPhone ? `<p>${quote.clientPhone}</p>` : ''}
             ${quote.clientEmail ? `<p>${quote.clientEmail}</p>` : ''}
             ${quote.clientAddress ? `<p>${quote.clientAddress}</p>` : ''}
           </div>
-          <div class="box">
-            <h3>Details</h3>
-            ${quote.taxEnabled ? `<p>KRA PIN: ${quote.kraPin || 'N/A'}</p><p>VAT No: ${quote.vatNumber || 'N/A'}</p>` : ''}
-            <p>Type: ${quote.type}</p>
+          <div class="header-right">
+            <h1>QUOTATION</h1>
+            <p>Date: ${new Date(quote.date || '').toLocaleDateString('en-GB', {day: 'numeric', month: 'long', year: 'numeric'})}</p>
           </div>
         </div>
 
         <table>
           <thead>
             <tr>
-              <th>Description</th>
-              <th>Qty</th>
-              <th>Unit Price</th>
+              <th>Item Descriptions</th>
+              <th>Quantity/Size</th>
+              <th>Unit Price (KES)</th>
               ${quote.taxEnabled ? '<th>Tax</th>' : ''}
-              <th style="text-align: right;">Total</th>
+              <th>Total Cost (KES)</th>
             </tr>
           </thead>
           <tbody>
-            ${[...(quote.items || [])].sort((a, b) => {
-              if (sortOrder === 'none') return 0;
-              const costA = a.quantity * a.unitPrice;
-              const costB = b.quantity * b.unitPrice;
-              return sortOrder === 'asc' ? costA - costB : costB - costA;
-            }).map(item => `
+            ${getSortedItems().map(item => `
               <tr>
-                <td>
-                  <strong>${item.description}</strong>
-                </td>
-                <td>${item.quantity}</td>
-                <td>${formatMoney(item.unitPrice)}</td>
+                <td>${item.description || ''}</td>
+                <td>${item.quantity || ''}</td>
+                <td>sh. ${Number(item.unitPrice || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                 ${quote.taxEnabled ? `<td>${item.taxable ? '16%' : '-'}</td>` : ''}
-                <td style="text-align: right;">${formatMoney(item.quantity * item.unitPrice)}</td>
+                <td>${Number((item.quantity || 0) * (item.unitPrice || 0)).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
               </tr>
             `).join('')}
           </tbody>
         </table>
 
-        <div class="totals">
-          <div class="total-row">
-            <span>Subtotal</span>
-            <span>${formatMoney(quote.subtotal || 0)}</span>
+        <div class="bottom-section">
+          <div class="payment-terms">
+            ${quote.terms ? `<h4>Payment terms:</h4>
+            <p>${quote.terms}</p>` : ''}
+            <div class="thank-you">Thank You For Your Business</div>
           </div>
-          ${quote.taxEnabled ? `
-            <div class="total-row">
-              <span>VAT (16%)</span>
-              <span>${formatMoney(quote.taxAmount || 0)}</span>
-            </div>
-          ` : ''}
-          <div class="total-row grand-total">
-            <span>Total</span>
-            <span>${formatMoney(quote.total || 0)}</span>
-          </div>
-        </div>
+          
+          <div class="totals-section">
+            <table style="width: auto; margin-left: auto;">
+              ${quote.taxEnabled ? `
+              <tr>
+                <td>Subtotal:</td>
+                <td>Kes. ${Number(quote.subtotal || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+              </tr>
+              <tr>
+                <td>VAT (16%):</td>
+                <td>Kes. ${Number(quote.taxAmount || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+              </tr>
+              ` : ''}
+              <tr>
+                <td class="grand-total-label">Total:</td>
+                <td class="grand-total-amount">Kes. ${Number(quote.total || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+              </tr>
+            </table>
 
-        <div class="terms">
-          <h3>Terms & Conditions</h3>
-          <p>${quote.terms || 'No terms specified.'}</p>
+            ${quote.notes ? `
+            <div style="margin-top: 30px; text-align: center; white-space: pre-wrap; font-size: 16px; font-weight: bold; font-style: italic;">
+              ${quote.notes}
+            </div>
+            ` : ''}
+          </div>
         </div>
-        
-        ${quote.notes ? `
-        <div class="terms" style="margin-top: 20px;">
-          <h3>Notes</h3>
-          <p>${quote.notes}</p>
-        </div>
-        ` : ''}
       </body>
       </html>
     `;
+  };
 
-    printWindow.document.open();
-    printWindow.document.write(html);
-    printWindow.document.close();
-
-    setTimeout(() => {
-      printWindow.focus();
-      printWindow.print();
-      setTimeout(() => document.body.removeChild(iframe), 1000);
-    }, 500);
+  const handlePrint = () => {
+    setShowPreviewModal(true);
   };
 
   return (
@@ -467,9 +572,21 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
             <div className="bg-white border border-slate-200 p-4 rounded-lg mb-4 shadow-sm">
                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
                   <div className="md:col-span-5">
-                     <label className="label">Description</label>
-                     <input 
-                       className="input-field" 
+                     <div className="flex justify-between items-center mb-1">
+                        <label className="label mb-0">Description</label>
+                        {newItem.description && (
+                          <button 
+                            onClick={handleRewriteItemDescription}
+                            disabled={isRewriting}
+                            className="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1 font-medium transition-colors"
+                          >
+                             {isRewriting ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                             {isRewriting ? 'Rewriting...' : 'AI Rewrite'}
+                          </button>
+                        )}
+                     </div>
+                     <textarea 
+                       className="input-field min-h-[80px]" 
                        placeholder="Item description"
                        value={newItem.description}
                        onChange={e => setNewItem({...newItem, description: e.target.value})}
@@ -528,33 +645,9 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                </div>
             </div>
 
-            {/* Sort Controls */}
-            {(quote.items || []).length > 1 && (
-              <div className="flex justify-end gap-2 mb-2 items-center text-sm">
-                <span className="text-slate-500">Sort by Cost:</span>
-                <button 
-                  onClick={() => setSortOrder(sortOrder === 'asc' ? 'none' : 'asc')} 
-                  className={`px-2 py-1 rounded border ${sortOrder === 'asc' ? 'bg-amber-50 border-amber-200 text-amber-700' : 'text-slate-600 hover:bg-slate-50'}`}
-                >
-                  Asc ⬆
-                </button>
-                <button 
-                  onClick={() => setSortOrder(sortOrder === 'desc' ? 'none' : 'desc')} 
-                  className={`px-2 py-1 rounded border ${sortOrder === 'desc' ? 'bg-amber-50 border-amber-200 text-amber-700' : 'text-slate-600 hover:bg-slate-50'}`}
-                >
-                  Desc ⬇
-                </button>
-              </div>
-            )}
-
             {/* Items List */}
             <div className="space-y-2">
-               {[...(quote.items || [])].sort((a, b) => {
-                 if (sortOrder === 'none') return 0;
-                 const costA = a.quantity * a.unitPrice;
-                 const costB = b.quantity * b.unitPrice;
-                 return sortOrder === 'asc' ? costA - costB : costB - costA;
-               }).map((item, idx) => (
+               {getSortedItems().map((item, idx) => (
                  <div key={item.id} className="flex items-center justify-between p-4 bg-white border border-slate-100 rounded-lg hover:border-slate-300 transition-colors group">
                     <div className="flex items-center gap-4">
                        <span className="text-slate-400 font-mono text-xs w-6">{idx + 1}</span>
@@ -597,7 +690,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                 />
              </div>
              <div>
-                <label className="label">Internal Notes</label>
+                <label className="label">Notes</label>
                 <textarea 
                   className="input-field h-24"
                   value={quote.notes}
@@ -643,9 +736,9 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                        <input 
                          type="range"
                          min="40"
-                         max="160"
+                         max="600"
                          className="w-32"
-                         value={quote.logoSize || 80}
+                         value={quote.logoSize || 250}
                          onChange={e => setQuote({...quote, logoSize: parseInt(e.target.value)})}
                        />
                     </div>
@@ -730,12 +823,20 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
               </div>
               
               <div className="space-y-3">
-                 <button 
-                   onClick={handleSendPaymentLink}
-                   className="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-colors"
+                 <a 
+                   href={quote.clientPhone ? `https://wa.me/${quote.clientPhone}?text=${encodeURIComponent(`Hello ${quote.clientName || 'valued customer'}, please find your quote for Kes. ${Number(quote.total || 0).toLocaleString('en-GB')}. \n\nTo pay via M-Pesa:\nPaybill: 123456\nAccount: QUOTE-${Date.now().toString().slice(-4)}\nAmount: Kes. ${Number(quote.total || 0).toLocaleString('en-GB')}\n\nOr click here to pay: https://timbertrack.app/pay/${quote.id}`)}` : '#'}
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   onClick={(e) => {
+                     if (!quote.clientPhone) {
+                       e.preventDefault();
+                       alert("Please enter a client phone number first.");
+                     }
+                   }}
+                   className="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                  >
                     <Send size={18} /> Send via WhatsApp
-                 </button>
+                 </a>
                  <button 
                    onClick={handlePrint}
                    className="w-full bg-slate-700 hover:bg-slate-600 text-white py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors"
@@ -797,6 +898,33 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {showPreviewModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-75 z-50 flex flex-col items-center p-4 sm:p-8">
+           <div className="bg-white w-full max-w-4xl h-full rounded-xl overflow-hidden shadow-2xl flex flex-col">
+              <div className="p-4 border-b flex justify-between items-center bg-slate-50">
+                 <h2 className="text-lg font-bold">Print Preview</h2>
+                 <div className="flex gap-3">
+                    <button onClick={() => setShowPreviewModal(false)} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 transition-colors rounded text-slate-800">Close</button>
+                    <button onClick={executeDownloadPdf} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 transition-colors text-white rounded flex items-center gap-2">
+                       <Download size={16} /> Download PDF
+                    </button>
+                    <button onClick={executePrint} className="px-4 py-2 bg-slate-900 hover:bg-slate-800 transition-colors text-white rounded flex items-center gap-2">
+                       <Printer size={16} /> Print Document
+                    </button>
+                 </div>
+              </div>
+              <div className="flex-1 bg-slate-200 p-4 overflow-auto flex justify-center">
+                 <iframe 
+                   id="preview-iframe"
+                   srcDoc={getHTML()} 
+                   className="w-[210mm] h-[297mm] bg-white shadow-lg mx-auto" 
+                   title="Preview" 
+                 />
+              </div>
+           </div>
         </div>
       )}
 
