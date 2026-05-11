@@ -144,7 +144,7 @@ export const TimeTracker: React.FC<TimeTrackerProps> = ({ project, user, logs, o
   const handleLogSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onAddLog({
-      id: crypto.randomUUID(),
+      id: Date.now().toString() + Math.random().toString(36).substring(2, 9),
       projectId: project.id,
       userId: user.id,
       userName: user.name,

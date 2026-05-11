@@ -279,7 +279,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const newProject: Project = {
-      id: crypto.randomUUID(),
+      id: Date.now().toString() + Math.random().toString(36).substring(2, 9),
       name: formData.name,
       clientName: formData.clientName,
       description: formData.description,

@@ -5,6 +5,7 @@ import { ProjectGallery } from '../components/ProjectGallery';
 import { TimeTracker } from '../components/TimeTracker';
 import { ProjectFinancials } from '../components/ProjectFinancials';
 import { ProjectMarketing } from '../components/ProjectMarketing';
+import { ProjectChecklist } from '../components/ProjectChecklist';
 import { db } from '../firebase';
 import { doc, updateDoc, collection, query, where, onSnapshot, addDoc } from 'firebase/firestore';
 import { useCurrency } from '../contexts/CurrencyContext';
@@ -361,6 +362,8 @@ export const ProjectDetails: React.FC<ProjectDetailsProps> = ({ project, user, o
                     </div>
                 )}
             </div>
+
+            <ProjectChecklist projectId={project.id} />
 
           </div>
         )}

@@ -89,7 +89,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
       const parsedItems = JSON.parse(responseText);
       
       const newItems: QuoteItem[] = parsedItems.map((item: { description?: string, quantity?: number, unitPrice?: number }) => ({
-        id: crypto.randomUUID(),
+        id: Date.now().toString() + Math.random().toString(36).substring(2, 9),
         description: item.description || 'Unknown Item',
         quantity: typeof item.quantity === 'number' ? item.quantity : 1,
         unitPrice: typeof item.unitPrice === 'number' ? item.unitPrice : 0,
@@ -170,7 +170,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     }
 
     const item: QuoteItem = {
-      id: editingItemId || crypto.randomUUID(),
+      id: editingItemId || (Date.now().toString() + Math.random().toString(36).substring(2, 9)),
       description: newItem.description,
       quantity: newItem.quantity || 1,
       unitPrice: newItem.unitPrice,

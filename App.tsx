@@ -12,6 +12,7 @@ import { Team } from './pages/Team';
 import { Marketing } from './pages/Marketing';
 import { Visualizer } from './pages/Visualizer';
 import { Murals } from './pages/Murals'; // New Import
+import { Estimator } from './pages/Estimator'; // New Import
 import { User, Project } from './types';
 import { CURRENT_USER } from './constants';
 import { auth, db, handleFirestoreError, OperationType, googleProvider } from './firebase';
@@ -20,7 +21,7 @@ import { collection, onSnapshot, addDoc, query, orderBy } from 'firebase/firesto
 import { CurrencyProvider } from './contexts/CurrencyContext';
 
 // Simple State-based Router
-type View = 'DASHBOARD' | 'PROJECTS' | 'INVENTORY' | 'PROJECT_DETAIL' | 'SETTINGS' | 'AGENT_OFFICE' | 'SALES' | 'PLANS' | 'TEAM' | 'MARKETING' | 'VISUALIZER' | 'MURALS';
+type View = 'DASHBOARD' | 'PROJECTS' | 'INVENTORY' | 'PROJECT_DETAIL' | 'SETTINGS' | 'AGENT_OFFICE' | 'SALES' | 'PLANS' | 'TEAM' | 'MARKETING' | 'VISUALIZER' | 'MURALS' | 'ESTIMATOR';
 
 const AppContent = () => {
   const [currentView, setCurrentView] = useState<View>('DASHBOARD');
@@ -115,6 +116,8 @@ const AppContent = () => {
         return <Visualizer user={activeUser} />;
       case 'MURALS':
         return <Murals user={activeUser} />;
+      case 'ESTIMATOR':
+        return <Estimator onNavigate={navigateToProject} />;
       case 'TEAM':
         return <Team user={activeUser} />;
       case 'SETTINGS':

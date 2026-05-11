@@ -394,7 +394,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, projects = [] }) => 
   const addTodo = (text: string, date: string, priority: 'High' | 'Medium' | 'Low' = 'Medium', source: 'Manual' | 'AI' = 'Manual') => {
     if (!text.trim()) return;
     const newItem: ToDoItem = {
-        id: crypto.randomUUID(),
+        id: Date.now().toString() + Math.random().toString(36).substring(2, 9),
         text,
         completed: false,
         priority,
@@ -444,7 +444,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, projects = [] }) => 
 
   const addSubTask = () => {
       if (!editingTask) return;
-      const newSub: ToDoSubTask = { id: crypto.randomUUID(), text: '', completed: false };
+      const newSub: ToDoSubTask = { id: Date.now().toString() + Math.random().toString(36).substring(2, 9), text: '', completed: false };
       setEditingTask({
           ...editingTask,
           subTasks: [...(editingTask.subTasks || []), newSub]

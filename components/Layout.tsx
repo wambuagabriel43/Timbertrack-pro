@@ -14,7 +14,8 @@ import {
   BookOpen,
   Megaphone,
   Wand2,
-  Maximize
+  Maximize,
+  Calculator
 } from 'lucide-react';
 import { User, UserRole } from '../types';
 import { auth, googleProvider } from '../firebase';
@@ -94,6 +95,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
         <nav className="flex-1 p-4 space-y-2">
           <NavItem view="DASHBOARD" icon={LayoutDashboard} label="Dashboard" currentView={currentView} onNavigate={(v) => { onNavigate(v); setMobileMenuOpen(false); }} />
+          <NavItem view="ESTIMATOR" icon={Calculator} label="Pro Estimator" currentView={currentView} onNavigate={(v) => { onNavigate(v); setMobileMenuOpen(false); }} />
           <NavItem view="PROJECTS" icon={FolderKanban} label="Projects" currentView={currentView} onNavigate={(v) => { onNavigate(v); setMobileMenuOpen(false); }} />
           <NavItem view="SALES" icon={ShoppingCart} label="Sales & Orders" currentView={currentView} onNavigate={(v) => { onNavigate(v); setMobileMenuOpen(false); }} />
           <NavItem view="PLANS" icon={BookOpen} label="Furniture Plans" currentView={currentView} onNavigate={(v) => { onNavigate(v); setMobileMenuOpen(false); }} />

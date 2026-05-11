@@ -347,7 +347,7 @@ export const CostingEngine: React.FC<CostingEngineProps> = ({ project, laborLogs
     
     try {
         const newPayment = {
-            id: crypto.randomUUID(),
+            id: Date.now().toString() + Math.random().toString(36).substring(2, 9),
             amount: Number(paymentForm.amount),
             date: paymentForm.date,
             note: paymentForm.note

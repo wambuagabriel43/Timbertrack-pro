@@ -62,6 +62,7 @@ export const ProjectFinancials: React.FC<ProjectFinancialsProps> = ({ project, l
   });
 
   const [isUploading, setIsUploading] = useState(false);
+  const [isScanningReceipt, setIsScanningReceipt] = useState(false);
 
   // AI State
   const [isGenerating, setIsGenerating] = useState(false);
@@ -243,6 +244,71 @@ export const ProjectFinancials: React.FC<ProjectFinancialsProps> = ({ project, l
           console.error("Error updating cost:", error);
       }
   };
+
+  const handleScanReceipt = async () => {
+    if (!receiptFile || !receiptFile.type.startsWith('image/')) {
+        alert("Please attach an image receipt first.");
+        return;
+    }
+    setIsScanningReceipt(true);
+    try {
+        const reader = new FileReader();
+        reader.readAsDataURL(receiptFile);
+        reader.onload = async () => {
+            const base64Data = reader.result?.toString().split(',')[1];
+            if (!base64Data) return;
+            
+            try {
+                const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+                
+                const prompt = `
+                Extract the following details from this receipt and return them in a JSON object:
+                - description: A brief summary of the items purchased (string)
+                - amount: The total amount paid (number)
+                - date: The date of the receipt in YYYY-MM-DD format (string, if not found use empty string)
+                - category: Choose one of ["Materials", "Logistics", "Subcontractor", "Overhead", "Other"] based on the items. Use "Materials" by default.
+                
+                Ensure the output is valid JSON. ONLY output the JSON object.
+                `;
+
+                const response = await ai.models.generateContent({
+                    model: 'gemini-3-flash-preview',
+                    contents: {
+                        parts: [
+                            { text: prompt },
+                            { inlineData: { mimeType: receiptFile.type, data: base64Data } }
+                        ]
+                    }
+                });
+
+                const responseText = response.text || '';
+                const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+                
+                if (jsonMatch) {
+                    const data = JSON.parse(jsonMatch[0]);
+                    setNewExpense(prev => ({
+                        ...prev,
+                        description: data.description || prev.description,
+                        amount: data.amount || prev.amount,
+                        date: data.date || prev.date,
+                        category: data.category || prev.category
+                    }));
+                } else {
+                    throw new Error("Could not parse AI response");
+                }
+            } catch (aiError) {
+                console.error("AI Scanning Error:", aiError);
+                alert("Failed to extract data from receipt.");
+            } finally {
+                setIsScanningReceipt(false);
+            }
+        };
+    } catch (err) {
+        console.error("File reading error:", err);
+        setIsScanningReceipt(false);
+    }
+  };
+
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsUploading(true);
@@ -1084,6 +1150,18 @@ export const ProjectFinancials: React.FC<ProjectFinancialsProps> = ({ project, l
                     </label>
                 </div>
               </div>
+
+              {receiptFile && receiptFile.type.startsWith('image/') && (
+                <button
+                  type="button"
+                  onClick={handleScanReceipt}
+                  disabled={isScanningReceipt || isUploading}
+                  className="w-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-medium py-2 rounded-lg transition-colors flex justify-center gap-2 items-center border border-indigo-200 mt-2"
+                >
+                  {isScanningReceipt ? <Loader2 size={16} className="animate-spin" /> : <BrainCircuit size={16} />}
+                  {isScanningReceipt ? 'Scanning Receipt...' : 'Auto-fill with AI'}
+                </button>
+              )}
 
               <div className="pt-2">
                 <button 
