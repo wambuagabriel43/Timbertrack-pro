@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { GoogleGenAI, Type, FunctionDeclaration, Part } from '@google/genai';
+import { GoogleGenAI, Type, FunctionDeclaration, Part, Content } from '@google/genai';
 import { Bot, Send, User, Upload, ArrowRight, Loader2, Sparkles, Receipt, HardHat, FileText, Package } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { collection, addDoc } from 'firebase/firestore';
@@ -12,6 +12,7 @@ interface Message {
   content: string;
   imageUrl?: string;
   isStreaming?: boolean;
+  agentRole?: 'ESTIMATOR' | 'SKETCH';
 }
 
 interface DraftEstimate {
@@ -34,10 +35,13 @@ export const Estimator: React.FC<EstimatorProps> = ({ onNavigate }) => {
     {
       id: 'init',
       role: 'assistant',
-      content: "Hello! I'm your Professional Estimator AI. Describe the project, upload sketches, or give me dimensions, and I'll help you build out a comprehensive material list, labor estimation, and client quote in real-time."
+      content: "Hello! I'm your AI Builder assistant. Describe the project, upload sketches, or give me dimensions, and I'll help you build out a comprehensive material list, labor estimation, and client quote in real-time.",
+      agentRole: 'ESTIMATOR'
     }
   ]);
   const [input, setInput] = useState('');
+  const [activeAgent, setActiveAgent] = useState<'ESTIMATOR' | 'SKETCH'>('ESTIMATOR');
+  const [mobileTab, setMobileTab] = useState<'CHAT' | 'ESTIMATE'>('CHAT');
   const [attachedImage, setAttachedImage] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isTyping, setIsTyping] = useState(false);
@@ -149,6 +153,18 @@ export const Estimator: React.FC<EstimatorProps> = ({ onNavigate }) => {
     }
   };
 
+  const generateSketchTool: FunctionDeclaration = {
+    name: 'generateSketch',
+    description: 'Design and generate a sketch of the item based on our discussion.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        imagePrompt: { type: Type.STRING, description: 'High quality detailed prompt describing what image to generate. Include all specifications discussed such as dimensions, joinery, material, etc.' }
+      },
+      required: ['imagePrompt']
+    }
+  };
+
   const executeUpdateProjectInfo = (args: any) => {
     setDraft(prev => ({
       ...prev,
@@ -198,6 +214,45 @@ export const Estimator: React.FC<EstimatorProps> = ({ onNavigate }) => {
     return { success: true, message: `Added deliverable: ${args.name}` };
   };
 
+  const executeGenerateSketch = async (args: any, imageBase64Data?: string) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) throw new Error("API key not configured");
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      
+      const contentsParts: Part[] = [];
+      if (imageBase64Data) {
+        // Extract type and data from "data:image/jpeg;base64,..."
+        const [meta, data] = imageBase64Data.split(',');
+        const mimeMatch = meta.match(/:(.*?);/);
+        const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+        contentsParts.push({ inlineData: { mimeType, data } });
+      }
+      contentsParts.push({ text: args.imagePrompt });
+      
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash-image',
+        contents: { parts: contentsParts }
+      });
+      
+      let generatedBase64 = "";
+      for (const part of response.candidates?.[0]?.content?.parts || []) {
+        if (part.inlineData) {
+          generatedBase64 = part.inlineData.data;
+          break;
+        }
+      }
+      
+      if (generatedBase64) {
+        const imageUrl = `data:image/jpeg;base64,${generatedBase64}`;
+        return { success: true, imageUrl, message: "Sketch successfully generated." };
+      }
+      return { success: false, message: "Failed to locate generated image data." };
+    } catch(err: any) {
+      console.error(err);
+      return { success: false, message: "Error generating sketch: " + err.message };
+    }
+  };
+
   const handleSendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!input.trim() && !attachedImage) return;
@@ -235,7 +290,7 @@ export const Estimator: React.FC<EstimatorProps> = ({ onNavigate }) => {
       }
 
       // Context
-      const systemInstruction = `You are a professional estimator and AI assistant for a workshop/fabrication business.
+      const estimatorInstructions = `You are a professional estimator and AI assistant for a workshop/fabrication business.
 You help the user scope out a project, determine materials, labor, and final deliverables.
 Currently the draft has:
 Project Name: ${draft.projectName}
@@ -244,20 +299,57 @@ Materials Cost: ${materialsTotal}
 Labor Cost: ${laborTotal}
 Deliverables (Target Revenue): ${deliverablesTotal}
 
-Call tools 'updateProjectInfo', 'addMaterial', 'addLabor', and 'addDeliverable' strictly whenever the user mentions details that can be tabulated. Don't be afraid to make assumptions on standard costs if asked to estimate, but narrate what you assumed. Ensure you use function calls to update the right side of the screen automatically! ALWAYS be extremely helpful and proactive building the estimate.`;
+Call tools 'updateProjectInfo', 'addMaterial', 'addLabor', and 'addDeliverable' strictly whenever the user mentions details that can be tabulated. Don't be afraid to make assumptions on standard costs if asked to estimate, but narrate what you assumed. Ensure you use function calls to update the right side of the screen automatically! ALWAYS be extremely helpful and proactive building the estimate.
+
+If the user asks for a sketch or design, gently remind them they can switch to the 'Sketch Designer' agent above the chat box to brainstorm and generate sketches.`;
+
+      const sketchInstructions = `You are the Sketch Designer agent for a workshop/fabrication business.
+Your primary role is to help the user design and sketch out concepts before they get estimated.
+You ask pertinent questions like specific dimensions, kind of joinery to be used, the type of material, and any other pertinent information to help create a better sketch. 
+Once you have enough context, call 'generateSketch' tool to create the design.
+
+Do NOT attempt to build the estimate or call estimator tools. If the user wants to estimate costs, tell them to switch back to the 'Pro Estimator' agent.`;
+
+      const systemInstruction = activeAgent === 'ESTIMATOR' ? estimatorInstructions : sketchInstructions;
+      const activeTools = activeAgent === 'ESTIMATOR' ? [updateProjectInfoTool, addMaterialTool, addLaborTool, addDeliverableTool] : [generateSketchTool];
+
+      // Find the last image uploaded in chat to provide as base for sketch tool if needed
+      const lastImageMsg = [...messages].reverse().find(m => m.imageUrl && m.role === 'user');
+      const referenceImageUrl = currentPreviewUrl || lastImageMsg?.imageUrl;
+
+      // Map history
+      const mappedHistory: Content[] = messages
+        .filter(m => m.id !== 'init')
+        .map(m => {
+          const parts: Part[] = [];
+          if (m.content) parts.push({ text: m.content });
+          if (m.imageUrl) {
+            const metaDetails = m.imageUrl.split(',');
+            if(metaDetails.length > 1) {
+              const [meta, data] = metaDetails;
+              const mimeMatch = meta.match(/:(.*?);/);
+              parts.push({ inlineData: { mimeType: mimeMatch ? mimeMatch[1] : 'image/jpeg', data } });
+            }
+          }
+          return {
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts
+          };
+        });
 
       const chat = ai.chats.create({
           model: 'gemini-3.1-pro-preview', // The best model for function calling & visual reasoning
           config: {
               systemInstruction,
-              tools: [{ functionDeclarations: [updateProjectInfoTool, addMaterialTool, addLaborTool, addDeliverableTool] }]
-          }
+              tools: [{ functionDeclarations: activeTools }]
+          },
+          history: mappedHistory
       });
 
       // Send recent history (simplify context size)
-      // For simplicity in this tool setup, we'll just send the immediate user prompt since chats.create() handles history if we keep the instance, but we aren't keeping the chat instance between sends in this simplified approach. We will just send the multi-part message.
+      // We pass only the new parts to the message, and let history provide the context.
       
-      let response = await chat.sendMessage({ parts });
+      let response = await chat.sendMessage({ message: parts });
       
       let finalResponseText = '';
       let functionCallsCount = 0;
@@ -272,23 +364,35 @@ Call tools 'updateProjectInfo', 'addMaterial', 'addLabor', and 'addDeliverable' 
           else if (call.name === 'addMaterial') result = executeAddMaterial(call.args);
           else if (call.name === 'addLabor') result = executeAddLabor(call.args);
           else if (call.name === 'addDeliverable') result = executeAddDeliverable(call.args);
+          else if (call.name === 'generateSketch') {
+             result = await executeGenerateSketch(call.args, referenceImageUrl);
+             if (result.success && result.imageUrl) {
+                 setMessages(prev => [...prev, {
+                     id: Date.now().toString() + Math.random().toString(36),
+                     role: 'assistant',
+                     content: "Here is the sketch I designed based on your specifications:",
+                     imageUrl: result.imageUrl,
+                     agentRole: 'SKETCH'
+                 }]);
+             }
+          }
           else result = { error: "Unknown function" };
           
           functionCallsCount++;
           if (functionCallsCount > 10) break; // Infinite loop protection
 
           // Send back function result
-          response = await chat.sendMessage([
-             { functionResponse: { name: call.name, response: result } }
-          ]);
+          response = await chat.sendMessage({
+             message: [{ functionResponse: { name: call.name, response: result } }]
+          });
       }
 
       finalResponseText = response.text || "I've updated the draft estimate.";
-
       const aiMessage: Message = {
         id: Date.now().toString(),
         role: 'assistant',
-        content: finalResponseText
+        content: finalResponseText,
+        agentRole: activeAgent
       };
       
       setMessages(prev => [...prev, aiMessage]);
@@ -398,19 +502,42 @@ Call tools 'updateProjectInfo', 'addMaterial', 'addLabor', and 'addDeliverable' 
       </header>
 
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+        {/* Mobile Tab Toggle */}
+        <div className="flex lg:hidden bg-white border-b border-slate-200 p-2 shrink-0 absolute top-0 left-0 right-0 z-20">
+          <div className="flex bg-slate-100 p-1 rounded-xl w-full">
+            <button 
+                onClick={() => setMobileTab('CHAT')}
+                className={`flex-1 py-2 text-sm font-medium rounded-lg transition-all ${mobileTab === 'CHAT' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500 hover:text-slate-700'}`}
+            >
+                AI Chat
+            </button>
+            <button 
+                onClick={() => setMobileTab('ESTIMATE')}
+                className={`flex-1 py-2 text-sm font-medium rounded-lg transition-all ${mobileTab === 'ESTIMATE' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500 hover:text-slate-700'}`}
+            >
+                Live Estimate
+            </button>
+          </div>
+        </div>
+
         {/* Left Side: Chat Interface */}
-        <div className="flex-1 flex flex-col bg-white border-r border-slate-200 relative w-full lg:w-1/2 min-w-[400px]">
+        <div className={`flex-1 flex flex-col bg-white border-r-0 lg:border-r border-slate-200 relative w-full lg:w-1/2 pt-[68px] lg:pt-0 ${mobileTab === 'CHAT' ? 'flex' : 'hidden lg:flex'}`}>
           {/* Chat Messages */}
           <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
             {messages.map(msg => (
                 <div key={msg.id} className={`flex gap-4 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                     {msg.role === 'assistant' && (
-                        <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
-                            <Bot size={16} className="text-indigo-600" />
+                        <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-5 ${msg.agentRole === 'SKETCH' ? 'bg-fuchsia-100 text-fuchsia-600' : 'bg-indigo-100 text-indigo-600'}`}>
+                            <Bot size={16} />
                         </div>
                     )}
                     
-                    <div className={`flex flex-col max-w-[85%] ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                    <div className={`flex flex-col max-w-[85%] relative ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                        {msg.role === 'assistant' && (
+                           <span className="text-[10px] font-bold text-slate-400 mb-1 ml-1 uppercase tracking-wider">
+                              {msg.agentRole === 'SKETCH' ? 'Sketch Designer' : 'Pro Estimator'}
+                           </span>
+                        )}
                         {msg.imageUrl && (
                             <img src={msg.imageUrl} alt="Uploaded attachment" className="max-w-full rounded-xl mb-2 object-contain border border-slate-200 max-h-64 shadow-sm" />
                         )}
@@ -423,13 +550,15 @@ Call tools 'updateProjectInfo', 'addMaterial', 'addLabor', and 'addDeliverable' 
             
             {isTyping && (
                 <div className="flex gap-4 justify-start">
-                    <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
-                        <Bot size={16} className="text-indigo-600" />
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-5 ${activeAgent === 'SKETCH' ? 'bg-fuchsia-100 text-fuchsia-600' : 'bg-indigo-100 text-indigo-600'}`}>
+                        <Bot size={16} />
                     </div>
-                    <div className="p-4 rounded-2xl bg-slate-100 text-slate-500 rounded-tl-sm flex gap-2 w-20 justify-center">
-                        <span className="w-2 h-2 rounded-full bg-slate-400 animate-bounce" style={{animationDelay: '0ms'}}></span>
-                        <span className="w-2 h-2 rounded-full bg-slate-400 animate-bounce" style={{animationDelay: '150ms'}}></span>
-                        <span className="w-2 h-2 rounded-full bg-slate-400 animate-bounce" style={{animationDelay: '300ms'}}></span>
+                    <div className="flex flex-col items-start mt-5">
+                      <div className="p-4 rounded-2xl bg-slate-100 text-slate-500 rounded-tl-sm flex gap-2 w-20 justify-center">
+                          <span className="w-2 h-2 rounded-full bg-slate-400 animate-bounce" style={{animationDelay: '0ms'}}></span>
+                          <span className="w-2 h-2 rounded-full bg-slate-400 animate-bounce" style={{animationDelay: '150ms'}}></span>
+                          <span className="w-2 h-2 rounded-full bg-slate-400 animate-bounce" style={{animationDelay: '300ms'}}></span>
+                      </div>
                     </div>
                 </div>
             )}
@@ -437,9 +566,26 @@ Call tools 'updateProjectInfo', 'addMaterial', 'addLabor', and 'addDeliverable' 
           </div>
 
           {/* Input Area */}
-          <div className="p-4 bg-white border-t border-slate-100">
+          <div className="p-4 bg-white border-t border-slate-100 flex flex-col gap-3">
+             <div className="flex bg-slate-100 p-1 rounded-xl w-full">
+                <button 
+                   type="button"
+                   onClick={() => setActiveAgent('ESTIMATOR')}
+                   className={`flex-1 py-1.5 text-sm font-medium rounded-lg transition-all ${activeAgent === 'ESTIMATOR' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500 hover:text-slate-700'}`}
+                >
+                   📑 Pro Estimator
+                </button>
+                <button 
+                   type="button"
+                   onClick={() => setActiveAgent('SKETCH')}
+                   className={`flex-1 py-1.5 text-sm font-medium rounded-lg transition-all ${activeAgent === 'SKETCH' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500 hover:text-slate-700'}`}
+                >
+                   🎨 Sketch Designer
+                </button>
+             </div>
+             
              {previewUrl && (
-                 <div className="mb-3 flex items-center gap-3 p-3 bg-indigo-50/50 rounded-xl border border-indigo-100">
+                 <div className="flex items-center gap-3 p-3 bg-indigo-50/50 rounded-xl border border-indigo-100">
                      <img src={previewUrl} alt="Preview" className="w-12 h-12 rounded-lg object-cover" />
                      <div className="flex-1 text-sm font-medium text-indigo-900 truncate">
                          {attachedImage?.name}
@@ -469,7 +615,7 @@ Call tools 'updateProjectInfo', 'addMaterial', 'addLabor', and 'addDeliverable' 
                   type="text"
                   value={input}
                   onChange={e => setInput(e.target.value)}
-                  placeholder="Describe requirements, ask for standard pricing, or analyze an image..."
+                  placeholder={activeAgent === 'ESTIMATOR' ? "Describe requirements, ask for standard pricing, or analyze an image..." : "Discuss style, material, or request a sketch idea..."}
                   className="flex-1 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all placeholder:text-slate-400"
                   disabled={isTyping}
                 />
@@ -488,7 +634,7 @@ Call tools 'updateProjectInfo', 'addMaterial', 'addLabor', and 'addDeliverable' 
         </div>
 
         {/* Right Side: Live Estimate Planner */}
-        <div className="flex-1 hidden lg:flex flex-col bg-slate-50 overflow-y-auto">
+        <div className={`flex-1 flex flex-col bg-slate-50 overflow-y-auto pt-[68px] lg:pt-0 ${mobileTab === 'ESTIMATE' ? 'flex' : 'hidden lg:flex'}`}>
            <div className="p-8 max-w-4xl mx-auto w-full space-y-8">
               
               {/* Project Head */}

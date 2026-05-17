@@ -499,7 +499,7 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
         const response = await ai.models.generateContent({
             model: 'gemini-3-flash-preview',
             contents,
-            systemInstruction
+            config: { systemInstruction }
         });
 
         setChatMessages(prev => [...prev, { role: 'model', text: response.text || '' }]);

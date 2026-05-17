@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Project, User, UserRole, LaborLog, ProjectStatus } from '../types';
-import { ArrowLeft, Image as ImageIcon, Receipt, CheckSquare, Clock, Megaphone, Edit2, Save, X, Calendar, DollarSign, CheckCircle, RotateCw } from 'lucide-react';
+import { ArrowLeft, Image as ImageIcon, Receipt, CheckSquare, Clock, Megaphone, Edit2, Save, X, Calendar, DollarSign, CheckCircle, RotateCw, Bot, Wand2, Loader2 } from 'lucide-react';
+import { GoogleGenAI } from '@google/genai';
 import { ProjectGallery } from '../components/ProjectGallery';
 import { TimeTracker } from '../components/TimeTracker';
 import { ProjectFinancials } from '../components/ProjectFinancials';
@@ -28,6 +29,76 @@ export const ProjectDetails: React.FC<ProjectDetailsProps> = ({ project, user, o
   
   // State for Labor Logs - Persisted via Firestore
   const [laborLogs, setLaborLogs] = useState<LaborLog[]>([]);
+
+  const [isAIAnalyzing, setIsAIAnalyzing] = useState(false);
+  const [showAIQuotationModal, setShowAIQuotationModal] = useState(false);
+  const [quotationText, setQuotationText] = useState("");
+
+  const handleProcessQuotation = async () => {
+    if (!quotationText.trim()) return;
+    setIsAIAnalyzing(true);
+    try {
+      if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is missing");
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      const prompt = `You are a project manager assistant. I will provide a project quotation/brief below.
+Please analyze it and extract:
+1. "internalNotes": Any important constraints, client preferences, access codes, specific material requests, or context that should be kept as internal notes. If none, summarize the key technical/delivery aspects.
+2. "checklistItems": A list of actionable tasks or deliverables (strings) to be completed for the project lifecycle. Keep them concise.
+
+Quotation Details:
+${quotationText}
+`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.1-pro-preview',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
+            properties: {
+              internalNotes: { type: 'STRING' },
+              checklistItems: {
+                type: 'ARRAY',
+                items: { type: 'STRING' }
+              }
+            },
+            required: ['internalNotes', 'checklistItems']
+          } as any
+        }
+      });
+      
+      const text = response.text;
+      if (text) {
+        const parsed = JSON.parse(text);
+        
+        // Update project internal notes
+        const projectRef = doc(db, 'projects', project.id);
+        const newNotes = project.notes ? `${project.notes}\n\n--- AI Extracted Notes ---\n${parsed.internalNotes}` : parsed.internalNotes;
+        await updateDoc(projectRef, { notes: newNotes });
+        
+        // Add checklist items
+        if (parsed.checklistItems && Array.isArray(parsed.checklistItems)) {
+            for (const itemText of parsed.checklistItems) {
+                await addDoc(collection(db, 'project_checklist'), {
+                    projectId: project.id,
+                    text: itemText,
+                    isCompleted: false,
+                    createdAt: new Date().toISOString()
+                });
+            }
+        }
+        
+        setShowAIQuotationModal(false);
+        setQuotationText("");
+      }
+    } catch (err: any) {
+      console.error(err);
+      alert("Error analyzing quotation: " + err.message);
+    } finally {
+      setIsAIAnalyzing(false);
+    }
+  };
 
   useEffect(() => {
     // Real-time subscription to Labor Logs for this project
@@ -261,9 +332,18 @@ export const ProjectDetails: React.FC<ProjectDetailsProps> = ({ project, user, o
             
             {/* Project Details Card */}
             <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <div className="flex justify-between items-center mb-4">
-                     <h3 className="text-lg font-bold text-slate-800">Project Brief & Scope</h3>
-                     {isEditing && <span className="text-xs text-amber-600 font-medium animate-pulse">Editing...</span>}
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-4">
+                     <div className="flex items-center gap-3">
+                         <h3 className="text-lg font-bold text-slate-800">Project Brief & Scope</h3>
+                         {isEditing && <span className="text-xs text-amber-600 font-medium animate-pulse">Editing...</span>}
+                     </div>
+                     <button 
+                         onClick={() => setShowAIQuotationModal(true)}
+                         className="flex items-center gap-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors border border-indigo-200"
+                     >
+                         <Wand2 size={16} />
+                         AI Process Quotation
+                     </button>
                 </div>
                 
                 {isEditing ? (
@@ -376,6 +456,63 @@ export const ProjectDetails: React.FC<ProjectDetailsProps> = ({ project, user, o
             <ProjectMarketing project={project} />
         )}
       </div>
+      {/* AI Quotation Modal */}
+      {showAIQuotationModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+              <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+                  <div className="flex justify-between items-center p-6 border-b border-slate-100 text-indigo-900 bg-indigo-50/50">
+                      <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-600">
+                              <Bot size={20} />
+                          </div>
+                          <div>
+                              <h3 className="text-lg font-bold text-slate-900">Process Quotation</h3>
+                              <p className="text-sm text-slate-500">Paste quote details to auto-fill notes & checklist</p>
+                          </div>
+                      </div>
+                      <button onClick={() => setShowAIQuotationModal(false)} className="p-2 text-slate-400 hover:bg-slate-200 rounded-full transition-colors">
+                          <X size={20} />
+                      </button>
+                  </div>
+                  <div className="p-6 flex-1 overflow-y-auto w-full">
+                      <textarea
+                          placeholder="Paste the quotation, email, or client brief here..."
+                          className="w-full h-64 p-4 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none resize-none font-sans text-sm"
+                          value={quotationText}
+                          onChange={e => setQuotationText(e.target.value)}
+                          disabled={isAIAnalyzing}
+                      ></textarea>
+                  </div>
+                  <div className="p-6 border-t border-slate-100 bg-slate-50 flex justify-end gap-3">
+                      <button 
+                          onClick={() => setShowAIQuotationModal(false)}
+                          className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 font-medium hover:bg-slate-100 transition-colors"
+                          disabled={isAIAnalyzing}
+                      >
+                          Cancel
+                      </button>
+                      <button 
+                          onClick={handleProcessQuotation}
+                          disabled={!quotationText.trim() || isAIAnalyzing}
+                          className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition-colors flex items-center gap-2 disabled:opacity-50"
+                      >
+                          {isAIAnalyzing ? (
+                              <>
+                                  <Loader2 className="animate-spin" size={18} />
+                                  Analyzing...
+                              </>
+                          ) : (
+                              <>
+                                  <Wand2 size={18} />
+                                  Extract Notes & Tasks
+                              </>
+                          )}
+                      </button>
+                  </div>
+              </div>
+          </div>
+      )}
+
       {/* Status Confirmation Modal */}
       {showStatusModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">

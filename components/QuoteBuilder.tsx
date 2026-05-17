@@ -144,8 +144,9 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
         model: 'gemini-2.5-flash',
         contents: prompt,
       });
-      if (response.text) {
-        setNewItem(prev => ({ ...prev, description: response.text.trim() }));
+      const text = response.text;
+      if (text) {
+        setNewItem(prev => ({ ...prev, description: text.trim() }));
       }
     } catch (err) {
       console.error("Rewrite failed", err);
@@ -287,9 +288,9 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     const opt = {
       margin:       0,
       filename:     `Quotation_${clientNameFormatted}.pdf`,
-      image:        { type: 'jpeg', quality: 0.98 },
+      image:        { type: 'jpeg' as const, quality: 0.98 },
       html2canvas:  { scale: 2, useCORS: true, windowWidth: 800 },
-      jsPDF:        { unit: 'in', format: 'a4', orientation: 'portrait' }
+      jsPDF:        { unit: 'in' as const, format: 'a4' as const, orientation: 'portrait' as const }
     };
 
     const tempDiv = document.createElement('div');
