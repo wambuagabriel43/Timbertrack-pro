@@ -76,9 +76,9 @@ export const ProjectMarketing: React.FC<ProjectMarketingProps> = ({ project }) =
         try {
             // Use standard GEMINI_API_KEY for text generation
             const apiKey = process.env.GEMINI_API_KEY;
-            if (!apiKey) throw new Error("GEMINI_API_KEY not found in environment variables");
+//             if (!apiKey) throw new Error("GEMINI_API_KEY not found in environment variables");
 
-            const ai = new GoogleGenAI({ apiKey });
+            const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
             
             // Multimodal Input Preparation
             let imagePart = null;
@@ -155,9 +155,9 @@ export const ProjectMarketing: React.FC<ProjectMarketingProps> = ({ project }) =
 
             // Use the injected API_KEY which should now be the user-selected one
             const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;
-            if (!apiKey) throw new Error("API Key not found");
+//             if (!apiKey) throw new Error("API Key not found");
             
-            const ai = new GoogleGenAI({ apiKey });
+            const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
             
             const prompt = `A professional architectural photography shot of a ${project.description}, ${selectedEnv.prompt}. High resolution, photorealistic, interior design magazine style.`;
 
@@ -212,10 +212,10 @@ export const ProjectMarketing: React.FC<ProjectMarketingProps> = ({ project }) =
 
             const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;
             if (!apiKey) {
-                throw new Error("API Key not found");
+//                 throw new Error("API Key not found");
             }
             
-            const ai = new GoogleGenAI({ apiKey });
+            const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
             
             let operation = await ai.models.generateVideos({
                 model: 'veo-3.1-fast-generate-preview',

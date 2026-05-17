@@ -216,8 +216,8 @@ export const Estimator: React.FC<EstimatorProps> = ({ onNavigate }) => {
 
   const executeGenerateSketch = async (args: any, imageBase64Data?: string) => {
     try {
-      if (!process.env.GEMINI_API_KEY) throw new Error("API key not configured");
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+//       if (!process.env.GEMINI_API_KEY) throw new Error("API key not configured");
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       
       const contentsParts: Part[] = [];
       if (imageBase64Data) {
@@ -277,9 +277,9 @@ export const Estimator: React.FC<EstimatorProps> = ({ onNavigate }) => {
     removeAttachment();
 
     try {
-      if (!process.env.GEMINI_API_KEY) throw new Error("Gemini API key is not configured.");
+//       if (!process.env.GEMINI_API_KEY) throw new Error("Gemini API key is not configured.");
       
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       const parts: Part[] = [{ text: currentText || "Please analyze this image for estimations." }];
       
       if (imageToProcess && currentPreviewUrl) {

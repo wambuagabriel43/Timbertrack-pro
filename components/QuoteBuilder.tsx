@@ -68,7 +68,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     if (!aiPrompt.trim()) return;
     setIsAiProcessing(true);
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       const prompt = `
         Parse the following text and extract quote/estimate items. 
         Resolve shorthand like "sh. 42,000" to currency numbers. Assume total cost = unit price * quantity, OR assume the price is unit price. Use your best judgment.
@@ -138,7 +138,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     if (!newItem.description) return;
     setIsRewriting(true);
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       const prompt = `Rewrite the following quote line item description to be more professional, articulate, and appealing. Keep it concise. Ensure it is purely the rewritten description text without any markdown or quotes around it.\n\nDescription: ${newItem.description}`;
       const response = await ai.models.generateContent({
         model: 'gemini-2.5-flash',

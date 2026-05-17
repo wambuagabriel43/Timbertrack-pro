@@ -81,10 +81,10 @@ export const Murals: React.FC<MuralsProps> = ({ user }) => {
 
       const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;
       if (!apiKey) {
-        throw new Error("API Key not found. Please ensure you have selected a valid API Key.");
+//         throw new Error("API Key not found. Please ensure you have selected a valid API Key.");
       }
 
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       
       const parts: any[] = [];
       

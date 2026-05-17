@@ -172,7 +172,7 @@ export const ProjectFinancials: React.FC<ProjectFinancialsProps> = ({ project, l
               if (!base64Data) return;
 
               try {
-                  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+                  const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
                   
                   const prompt = `
                     Extract the line items from this quote PDF. 
@@ -259,7 +259,7 @@ export const ProjectFinancials: React.FC<ProjectFinancialsProps> = ({ project, l
             if (!base64Data) return;
             
             try {
-                const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+                const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
                 
                 const prompt = `
                 Extract the following details from this receipt and return them in a JSON object:

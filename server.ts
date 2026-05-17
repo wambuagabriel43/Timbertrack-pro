@@ -95,6 +95,52 @@ async function startServer() {
     }
   });
 
+  // --- Secure Gemini API Proxy ---
+  app.use("/api/gemini", async (req, res) => {
+    try {
+      // The frontend SDK will send requests to /api/gemini/v1alpha/models/...
+      // the req.url will be /v1alpha/models/... because of app.use
+      const targetUrl = `https://generativelanguage.googleapis.com${req.url}`;
+      
+      const headers: Record<string, string> = {
+        "x-goog-api-key": process.env.GEMINI_API_KEY || ""
+      };
+      
+      if (req.headers["content-type"]) {
+        headers["content-type"] = req.headers["content-type"] as string;
+      }
+      
+      const fetchOptions: RequestInit = {
+        method: req.method,
+        headers,
+        body: req.method !== "GET" && req.method !== "HEAD" ? JSON.stringify(req.body) : undefined
+      };
+
+      const response = await fetch(targetUrl, fetchOptions);
+      
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      if (!response.body) {
+        return res.end();
+      }
+
+      // Stream the response back to the client
+      const reader = response.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) res.write(value);
+      }
+      res.end();
+    } catch (error) {
+      console.error("Gemini proxy error:", error);
+      res.status(500).json({ error: "Proxy failed" });
+    }
+  });
+
   // --- Vite Middleware (Dev) or Static Files (Prod) ---
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

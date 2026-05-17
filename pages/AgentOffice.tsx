@@ -254,13 +254,13 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ user }) => {
       
       try {
           const apiKey = process.env.GEMINI_API_KEY;
-          if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+//           if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
 
           // 1. Fetch File and convert to Base64
           const base64Data = await fetchDocumentAsBase64(agentDoc.url);
           
           // 2. Call Gemini
-          const ai = new GoogleGenAI({ apiKey });
+          const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
 
           const result = await ai.models.generateContent({
             model: "gemini-2.5-flash",
@@ -343,7 +343,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ user }) => {
           const apiKey = process.env.GEMINI_API_KEY;
           if (!apiKey) return;
 
-          const ai = new GoogleGenAI({ apiKey });
+          const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
           
           // Define Tools
           const listDocumentsTool: FunctionDeclaration = {

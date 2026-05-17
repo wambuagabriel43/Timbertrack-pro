@@ -38,8 +38,8 @@ export const ProjectDetails: React.FC<ProjectDetailsProps> = ({ project, user, o
     if (!quotationText.trim()) return;
     setIsAIAnalyzing(true);
     try {
-      if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is missing");
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+//       if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is missing");
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       const prompt = `You are a project manager assistant. I will provide a project quotation/brief below.
 Please analyze it and extract:
 1. "internalNotes": Any important constraints, client preferences, access codes, specific material requests, or context that should be kept as internal notes. If none, summarize the key technical/delivery aspects.

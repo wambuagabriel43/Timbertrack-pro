@@ -11,6 +11,5 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
-    # If the app needs access to .env file, uncomment the following line
-    # env_file:
-    #   - .env
+    env_file:
+      - .env

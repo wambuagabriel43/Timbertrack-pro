@@ -234,7 +234,7 @@ export const Inventory: React.FC<InventoryProps> = () => {
             reader.onloadend = () => resolve(reader.result?.toString().split(',')[1] || '');
         });
 
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+        const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
         const aiResponse = await ai.models.generateContent({
             model: 'gemini-3-flash-preview',
             contents: [{
@@ -276,7 +276,7 @@ export const Inventory: React.FC<InventoryProps> = () => {
         if (!base64Data) return;
 
         // 3. Call Gemini
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+        const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
         
         const prompt = `
           Analyze this product catalogue page. Extract all products visible.

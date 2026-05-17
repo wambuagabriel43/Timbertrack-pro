@@ -139,8 +139,8 @@ export const Visualizer: React.FC<VisualizerProps> = ({ user }) => {
 
     try {
       const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) throw new Error("API Key not found");
-      const ai = new GoogleGenAI({ apiKey });
+//       if (!apiKey) throw new Error("API Key not found");
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
 
       const base64Image = resultImage.split(',')[1];
       const mimeType = resultImage.match(/^data:(image\/[a-zA-Z+]+);base64,/)?.[1] || 'image/jpeg';
@@ -315,9 +315,9 @@ export const Visualizer: React.FC<VisualizerProps> = ({ user }) => {
 
     try {
       const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) throw new Error("API Key not found");
+//       if (!apiKey) throw new Error("API Key not found");
 
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       
       let promptText = "";
       const parts: any[] = [

@@ -192,7 +192,7 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
         // Use a larger slice for testing context since we aren't sending an image
         const context = trainingDocs.map(d => `Document: ${d.name}\nContent: ${d.extractedText.slice(0, 5000)}`).join('\n\n');
         
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+        const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
         
         const prompt = `
             You are an expert assistant with access to a knowledge base of furniture plans.
@@ -252,7 +252,7 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
           const context = trainingDocs.map(d => `Example Plan Style (${d.name}):\n${d.extractedText.slice(0, 1000)}...`).join('\n\n');
 
           // 3. Call Gemini
-          const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+          const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
           
           const prompt = `
             You are an expert furniture designer and woodworker. 
@@ -395,9 +395,9 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
     if (!silent) setIsScraping(true);
     try {
       const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
+//       if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
 
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       const response = await ai.models.generateContent({
         model: "gemini-3-flash-preview",
         contents: "You MUST use the googleSearch tool to find 5 REAL, currently active web pages containing free kids furniture build plans (like cribs, bunk beds, toy boxes). Do NOT hallucinate or make up URLs. Every 'url' MUST be a real link found in your search results. Every 'imageUrl' MUST be a real image URL from that page. If you cannot find a real image, do not include the plan. Return them as a STRICT JSON array of objects with 'title', 'url', 'description', 'difficulty', 'source', and 'imageUrl'. Do not include markdown formatting.",
@@ -490,7 +490,7 @@ export const FurniturePlans: React.FC<FurniturePlansProps> = () => {
     setIsChatting(true);
 
     try {
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+        const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
         const systemInstruction = `You are a woodworking assistant. You are helping a user build a project. The current plan data is:\n\n${JSON.stringify(generatedPlan, null, 2)}\n\nAnswer the user's questions about this plan, provide ideas, options, or clarifications. Keep responses practical and concise.`;
         
         const contents = chatMessages.map(m => ({ role: m.role, parts: [{ text: m.text }] }));

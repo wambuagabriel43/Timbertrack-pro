@@ -146,7 +146,7 @@ export const Marketing: React.FC<MarketingProps> = ({ user }) => {
 
       const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;
       if (!apiKey) {
-        throw new Error("API Key not found. Please select a valid API Key.");
+//         throw new Error("API Key not found. Please select a valid API Key.");
       }
       
       // 2. Fetch image and convert to base64
@@ -168,7 +168,7 @@ export const Marketing: React.FC<MarketingProps> = ({ user }) => {
       });
 
       // 3. Call Veo
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       
       let operation = await ai.models.generateVideos({
         model: 'veo-3.1-fast-generate-preview',
@@ -258,7 +258,7 @@ export const Marketing: React.FC<MarketingProps> = ({ user }) => {
 
       const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;
       if (!apiKey) {
-        throw new Error("API Key not found. Please select a valid API Key.");
+//         throw new Error("API Key not found. Please select a valid API Key.");
       }
       
       // 2. Fetch images and convert to base64
@@ -290,7 +290,7 @@ export const Marketing: React.FC<MarketingProps> = ({ user }) => {
       }
 
       // 3. Call Veo
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = new GoogleGenAI({ apiKey: "proxy", httpOptions: { baseUrl: window.location.origin + "/api/gemini" } });
       
       let operation = await ai.models.generateVideos({
         model: 'veo-3.1-generate-preview',
