@@ -156,43 +156,49 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
   };
 
   const handleAddItem = async () => {
-    if (!newItem.description || !newItem.unitPrice) return;
+    if (!newItem.description || newItem.unitPrice === undefined || newItem.unitPrice === null) return;
 
     setLoading(true);
-    let imageUrl = '';
+    try {
+      let imageUrl = '';
 
-    if (itemImage) {
-      const storageRef = ref(storage, `quotes/items/${Date.now()}_${itemImage.name}`);
-      const uploadTask = await uploadBytesResumable(storageRef, itemImage);
-      imageUrl = await getDownloadURL(uploadTask.ref);
-    } else if (editingItemId) {
-      const existingItem = quote.items?.find((i) => i.id === editingItemId);
-      if (existingItem?.imageUrl) imageUrl = existingItem.imageUrl;
-    }
-
-    const item: QuoteItem = {
-      id: editingItemId || (Date.now().toString() + Math.random().toString(36).substring(2, 9)),
-      description: newItem.description,
-      quantity: newItem.quantity || 1,
-      unitPrice: newItem.unitPrice,
-      taxable: newItem.taxable || false,
-      imageUrl
-    };
-
-    setQuote(prev => {
-      let updatedItems = prev.items || [];
-      if (editingItemId) {
-        updatedItems = updatedItems.map((i) => (i.id === editingItemId ? item : i));
-      } else {
-        updatedItems = [...updatedItems, item];
+      if (itemImage) {
+        const storageRef = ref(storage, `quotes/items/${Date.now()}_${itemImage.name}`);
+        const uploadTask = await uploadBytesResumable(storageRef, itemImage);
+        imageUrl = await getDownloadURL(uploadTask.ref);
+      } else if (editingItemId) {
+        const existingItem = quote.items?.find((i) => i.id === editingItemId);
+        if (existingItem?.imageUrl) imageUrl = existingItem.imageUrl;
       }
-      return { ...prev, items: updatedItems }
-    });
 
-    setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable }));
-    setItemImage(null);
-    setEditingItemId(null);
-    setLoading(false);
+      const item: QuoteItem = {
+        id: editingItemId || (Date.now().toString() + Math.random().toString(36).substring(2, 9)),
+        description: newItem.description,
+        quantity: newItem.quantity !== undefined ? newItem.quantity : 1,
+        unitPrice: newItem.unitPrice,
+        taxable: newItem.taxable || false,
+        imageUrl
+      };
+
+      setQuote(prev => {
+        let updatedItems = prev.items || [];
+        if (editingItemId) {
+          updatedItems = updatedItems.map((i) => (i.id === editingItemId ? item : i));
+        } else {
+          updatedItems = [...updatedItems, item];
+        }
+        return { ...prev, items: updatedItems }
+      });
+
+      setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable }));
+      setItemImage(null);
+      setEditingItemId(null);
+    } catch (e) {
+      console.error("Error adding item:", e);
+      alert("Failed to add item. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleEditItem = (item: QuoteItem) => {
@@ -230,14 +236,17 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
         logoUrl = await getDownloadURL(uploadTask.ref);
       }
 
-      const quoteData = {
+      const rawQuoteData = {
         ...quote,
         logoUrl,
         updatedAt: new Date().toISOString()
       };
 
-      if (quote.id) {
-        await updateDoc(doc(db, 'quotes', quote.id), quoteData);
+      // Firestore rejects explicitly undefined values. JSON conversion strips them safely.
+      const quoteData = JSON.parse(JSON.stringify(rawQuoteData));
+
+      if (quoteData.id) {
+        await updateDoc(doc(db, 'quotes', quoteData.id), quoteData);
       } else {
         await addDoc(collection(db, 'quotes'), quoteData);
       }
@@ -598,8 +607,8 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                      <input 
                        type="number" 
                        className="input-field" 
-                       value={newItem.quantity === undefined || Number.isNaN(newItem.quantity) || newItem.quantity === 0 ? '' : newItem.quantity}
-                       onChange={e => setNewItem({...newItem, quantity: e.target.value ? (parseFloat(e.target.value) || 0) : 0})}
+                       value={newItem.quantity === undefined || Number.isNaN(newItem.quantity) ? '' : newItem.quantity}
+                       onChange={e => setNewItem({...newItem, quantity: e.target.value ? parseFloat(e.target.value) : 0})}
                      />
                   </div>
                   <div className="md:col-span-3">
@@ -607,8 +616,8 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
                      <input 
                        type="number" 
                        className="input-field" 
-                       value={newItem.unitPrice === undefined || Number.isNaN(newItem.unitPrice) || newItem.unitPrice === 0 ? '' : newItem.unitPrice}
-                       onChange={e => setNewItem({...newItem, unitPrice: e.target.value ? (parseFloat(e.target.value) || 0) : 0})}
+                       value={newItem.unitPrice === undefined || Number.isNaN(newItem.unitPrice) ? '' : newItem.unitPrice}
+                       onChange={e => setNewItem({...newItem, unitPrice: e.target.value ? parseFloat(e.target.value) : 0})}
                      />
                   </div>
                   <div className="md:col-span-2">
