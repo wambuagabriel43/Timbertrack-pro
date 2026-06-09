@@ -21,9 +21,11 @@ export const CurrencyProvider: React.FC<{ children: ReactNode }> = ({ children }
       return new Intl.NumberFormat(currency.locale, {
         style: 'currency',
         currency: currency.code,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0
       }).format(amount);
     } catch {
-      return `${currency.symbol}${amount.toFixed(2)}`;
+      return `${currency.symbol}${Math.round(amount)}`;
     }
   };
 

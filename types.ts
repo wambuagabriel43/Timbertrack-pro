@@ -234,6 +234,7 @@ export interface QuoteItem {
   unitPrice: number;
   imageUrl?: string;
   taxable: boolean;
+  section?: string;
 }
 
 export interface Quote {
@@ -245,6 +246,7 @@ export interface Quote {
   date: string;
   validUntil: string;
   items: QuoteItem[];
+  sections?: string[];
   subtotal: number;
   taxAmount: number;
   total: number;

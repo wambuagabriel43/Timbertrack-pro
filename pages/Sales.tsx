@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { QuoteBuilder } from '../components/QuoteBuilder';
 import { POS } from '../components/POS';
 import { Quote, Transaction, Project, ProjectStatus } from '../types';
-import { Plus, Search, MoreHorizontal, DollarSign, Briefcase, Smartphone, CreditCard } from 'lucide-react';
+import { Plus, Search, MoreHorizontal, DollarSign, Briefcase, Smartphone, CreditCard, Copy } from 'lucide-react';
 import { db } from '../firebase';
 import { collection, onSnapshot, query, orderBy, addDoc, updateDoc, doc } from 'firebase/firestore';
 import { useCurrency } from '../contexts/CurrencyContext';
@@ -36,6 +36,17 @@ export const Sales: React.FC = () => {
 
   const handleEditQuote = (quote: Quote) => {
     setSelectedQuote(quote);
+    setIsQuoteBuilderOpen(true);
+  };
+
+  const handleDuplicateQuote = (e: React.MouseEvent, quote: Quote) => {
+    e.stopPropagation();
+    const duplicatedQuote = JSON.parse(JSON.stringify(quote));
+    delete duplicatedQuote.id; // Remove the ID so it's treated as a new document
+    duplicatedQuote.clientName = `${duplicatedQuote.clientName} (Copy)`;
+    duplicatedQuote.status = 'Draft';
+    duplicatedQuote.date = new Date().toISOString().split('T')[0];
+    setSelectedQuote(duplicatedQuote);
     setIsQuoteBuilderOpen(true);
   };
 
@@ -173,6 +184,13 @@ export const Sales: React.FC = () => {
                                        <Briefcase size={18} />
                                     </button>
                                  )}
+                                 <button 
+                                   onClick={(e) => handleDuplicateQuote(e, quote)}
+                                   className="text-slate-400 hover:text-indigo-600 p-2 rounded-full hover:bg-indigo-50 transition-colors"
+                                   title="Duplicate Quote"
+                                 >
+                                    <Copy size={18} />
+                                 </button>
                                  <button className="text-slate-400 hover:text-slate-600 p-2"><MoreHorizontal size={18} /></button>
                               </td>
                            </tr>

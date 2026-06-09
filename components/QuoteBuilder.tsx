@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Quote, QuoteItem } from '../types';
-import { Plus, Trash2, Upload, FileText, Send, Printer, Save, Sparkles, Loader2, X, Download } from 'lucide-react';
+import { Plus, Trash2, Upload, FileText, Send, Printer, Save, Sparkles, Loader2, X, Download, ArrowUp, ArrowDown, Edit2, Copy } from 'lucide-react';
 import { db, storage } from '../firebase';
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
@@ -57,6 +57,14 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
   });
   const [itemImage, setItemImage] = useState<File | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  
+  // Section UI State
+  const [addingToSection, setAddingToSection] = useState<string | null>(null);
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
+  const [isNamingSection, setIsNamingSection] = useState(false);
+  const [newSectionName, setNewSectionName] = useState('');
+  const [editingSectionName, setEditingSectionName] = useState<string | null>(null);
+  const [tempSectionName, setTempSectionName] = useState('');
 
   // AI Import State
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
@@ -177,7 +185,8 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
         quantity: newItem.quantity !== undefined ? newItem.quantity : 1,
         unitPrice: newItem.unitPrice,
         taxable: newItem.taxable || false,
-        imageUrl
+        imageUrl,
+        section: newItem.section
       };
 
       setQuote(prev => {
@@ -190,7 +199,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
         return { ...prev, items: updatedItems }
       });
 
-      setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable }));
+      setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable, section: prev.section }));
       setItemImage(null);
       setEditingItemId(null);
     } catch (e) {
@@ -207,7 +216,8 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
       description: item.description,
       quantity: item.quantity,
       unitPrice: item.unitPrice,
-      taxable: item.taxable
+      taxable: item.taxable,
+      section: item.section || ''
     });
     setItemImage(null);
     // Optionally alert the user that image needs re-uploading if they want to change it.
@@ -215,7 +225,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
 
   const handleCancelEdit = () => {
     setEditingItemId(null);
-    setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable }));
+    setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable, section: prev.section }));
     setItemImage(null);
   };
 
@@ -259,6 +269,16 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleDuplicate = () => {
+    const duplicatedQuote = JSON.parse(JSON.stringify(quote));
+    delete duplicatedQuote.id;
+    duplicatedQuote.clientName = `${duplicatedQuote.clientName || 'Client'} (Copy)`;
+    duplicatedQuote.status = 'Draft';
+    duplicatedQuote.date = new Date().toISOString().split('T')[0];
+    setQuote(duplicatedQuote);
+    alert('Quote duplicated! You are now editing the copy. Click Save to create it.');
   };
 
   // M-Pesa Integration Stub
@@ -322,6 +342,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
          .pdf-wrapper table { width: 100%; border-collapse: collapse; margin-bottom: 40px; border: 1px solid #e2e8f0; }
          .pdf-wrapper th { text-align: left; padding: 16px; background: #f8fafc; font-weight: bold; border: 1px solid #e2e8f0; color: #0f172a; }
          .pdf-wrapper td { padding: 16px; border: 1px solid #e2e8f0; vertical-align: top; }
+         .pdf-wrapper .section-header td { background: #f1f5f9; padding: 12px 16px; border-bottom: 2px solid #e2e8f0; font-size: 1.1em; color: #334155; text-transform: uppercase; letter-spacing: 0.5px; }
          .pdf-wrapper .bottom-section { display: flex; justify-content: space-between; margin-top: 40px; align-items: flex-start; }
          .pdf-wrapper .payment-terms { width: 50%; font-size: 14px; }
          .pdf-wrapper .payment-terms h4 { margin: 0 0 5px 0; text-decoration: underline; font-weight: bold; }
@@ -351,8 +372,100 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     });
   };
 
+  const handleAddSection = () => {
+    setIsNamingSection(true);
+    setNewSectionName(`Section ${(quote.sections?.length || 0) + 1}`);
+  };
+
+  const confirmAddSection = () => {
+    if (!newSectionName.trim()) {
+      setIsNamingSection(false);
+      return;
+    }
+    const name = newSectionName.trim();
+    
+    setQuote(prev => ({
+      ...prev,
+      sections: [...(prev.sections || []), name]
+    }));
+    
+    setExpandedSections(prev => ({ ...prev, [name]: true }));
+    setAddingToSection(name);
+    setNewItem(prev => ({ ...prev, section: name }));
+    setIsNamingSection(false);
+  };
+
+  const confirmRenameSection = (oldName: string) => {
+    if (!tempSectionName.trim() || tempSectionName.trim() === oldName) {
+      setEditingSectionName(null);
+      return;
+    }
+    const finalName = tempSectionName.trim();
+    setQuote(prev => {
+      const newSections = (prev.sections || []).map(s => s === oldName ? finalName : s);
+      const newItems = (prev.items || []).map(i => {
+         const itemSec = i.section && i.section !== 'Uncategorized' ? i.section : 'General';
+         if (itemSec === oldName) {
+           return { ...i, section: finalName };
+         }
+         return i;
+      });
+      return { ...prev, sections: newSections, items: newItems };
+    });
+    setExpandedSections(prev => {
+      const copy = { ...prev };
+      if (oldName in copy) {
+        copy[finalName] = copy[oldName];
+        delete copy[oldName];
+      }
+      return copy;
+    });
+    if (addingToSection === oldName) {
+      setAddingToSection(finalName);
+      setNewItem(prev => ({ ...prev, section: finalName }));
+    }
+    setEditingSectionName(null);
+  };
+
+  const handleMoveSection = (e: React.MouseEvent, index: number, direction: 'up' | 'down') => {
+    e.stopPropagation();
+    const allSections = getAllSections();
+    if ((direction === 'up' && index === 0) || (direction === 'down' && index === allSections.length - 1)) return;
+    
+    const newSections = [...allSections];
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    [newSections[index], newSections[targetIndex]] = [newSections[targetIndex], newSections[index]];
+    
+    setQuote(prev => ({
+      ...prev,
+      sections: newSections
+    }));
+  };
+
+  const getAllSections = () => {
+    const existing = quote.sections || [];
+    const fromItems = (quote.items || []).map(i => i.section).filter(Boolean) as string[];
+    const unique = Array.from(new Set([...existing, ...fromItems]));
+    if ((quote.items || []).some(i => !i.section || i.section === 'Uncategorized')) {
+      if (!unique.includes('General')) unique.push('General');
+    }
+    return unique.length > 0 ? unique : ['General'];
+  };
+
   const getSortedItems = () => {
+    const sectionsOrder = getAllSections();
     return [...(quote.items || [])].sort((a, b) => {
+      const secA = a.section && a.section !== 'Uncategorized' ? a.section : 'General';
+      const secB = b.section && b.section !== 'Uncategorized' ? b.section : 'General';
+      
+      if (secA !== secB) {
+        let idxA = sectionsOrder.indexOf(secA);
+        let idxB = sectionsOrder.indexOf(secB);
+        if (idxA === -1) idxA = 999;
+        if (idxB === -1) idxB = 999;
+        return idxA - idxB;
+      }
+
       const getGroup = (desc: string) => {
         const lowerDesc = (desc || '').toLowerCase();
         if (lowerDesc.includes('installation') || lowerDesc.includes('assembl') || lowerDesc.includes('labour') || lowerDesc.includes('labor')) return 2;
@@ -404,6 +517,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
           table { width: 100%; border-collapse: collapse; margin-bottom: 40px; border: 1px solid #e2e8f0; }
           th { text-align: left; padding: 16px; background: #f8fafc; font-weight: bold; border: 1px solid #e2e8f0; color: #0f172a; }
           td { padding: 16px; border: 1px solid #e2e8f0; vertical-align: top; }
+          .section-header td { background: #f1f5f9; padding: 12px 16px; border-bottom: 2px solid #e2e8f0; font-size: 1.1em; color: #334155; text-transform: uppercase; letter-spacing: 0.5px; }
 
           .bottom-section { display: flex; justify-content: space-between; margin-top: 40px; align-items: flex-start; }
           .payment-terms { width: 50%; font-size: 14px; }
@@ -446,19 +560,45 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
               <th>Quantity/Size</th>
               <th>Unit Price (KES)</th>
               ${quote.taxEnabled ? '<th>Tax</th>' : ''}
-              <th>Total Cost (KES)</th>
+              <th style="text-align: right;">Total Cost (KES)</th>
             </tr>
           </thead>
           <tbody>
-            ${getSortedItems().map(item => `
-              <tr>
-                <td>${item.description || ''}</td>
-                <td>${item.quantity || ''}</td>
-                <td>sh. ${Number(item.unitPrice || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                ${quote.taxEnabled ? `<td>${item.taxable ? '16%' : '-'}</td>` : ''}
-                <td>${Number((item.quantity || 0) * (item.unitPrice || 0)).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-              </tr>
-            `).join('')}
+            ${(() => {
+              const sections = getAllSections();
+              let html = '';
+              const sortedItems = getSortedItems();
+              
+              sections.forEach(sec => {
+                const sectionItems = sortedItems.filter(item => {
+                  const itemSec = item.section && item.section !== 'Uncategorized' ? item.section : 'General';
+                  return itemSec === sec;
+                });
+                
+                if (sectionItems.length === 0) return;
+                
+                const sectionTotal = sectionItems.reduce((sum, item) => sum + ((item.quantity || 0) * (item.unitPrice || 0)), 0);
+                const colspan = quote.taxEnabled ? 5 : 4;
+                const colspanLabel = quote.taxEnabled ? 4 : 3;
+
+                if (sec !== 'General' || sections.length > 1) {
+                  html += `<tr class="section-header"><td colspan="${colspanLabel}"><strong>${sec}</strong></td><td style="text-align: right;"><strong>${sectionTotal.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</strong></td></tr>`;
+                }
+                
+                sectionItems.forEach((item) => {
+                  html += `
+                    <tr>
+                      <td>${item.description || ''}</td>
+                      <td>${item.quantity || ''}</td>
+                      <td>${Number(item.unitPrice || 0).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
+                      ${quote.taxEnabled ? `<td>${item.taxable ? '16%' : '-'}</td>` : ''}
+                      <td style="text-align: right;">${Number((item.quantity || 0) * (item.unitPrice || 0)).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
+                    </tr>
+                  `;
+                });
+              });
+              return html;
+            })()}
           </tbody>
         </table>
 
@@ -474,16 +614,16 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
               ${quote.taxEnabled ? `
               <tr>
                 <td>Subtotal:</td>
-                <td>Kes. ${Number(quote.subtotal || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                <td>${Number(quote.subtotal || 0).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
               </tr>
               <tr>
                 <td>VAT (16%):</td>
-                <td>Kes. ${Number(quote.taxAmount || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                <td>${Number(quote.taxAmount || 0).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
               </tr>
               ` : ''}
               <tr>
                 <td class="grand-total-label">Total:</td>
-                <td class="grand-total-amount">Kes. ${Number(quote.total || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                <td class="grand-total-amount">${Number(quote.total || 0).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
               </tr>
             </table>
 
@@ -503,6 +643,93 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
     setShowPreviewModal(true);
   };
 
+  const renderItemForm = (targetSection: string) => (
+    <div className="bg-white border border-slate-200 p-4 rounded-lg shadow-sm w-full mt-4">
+       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          <div className="md:col-span-5">
+             <div className="flex justify-between items-center mb-1">
+                <label className="label mb-0">Description</label>
+                {newItem.description && (
+                  <button 
+                    onClick={handleRewriteItemDescription}
+                    disabled={isRewriting}
+                    className="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1 font-medium transition-colors"
+                  >
+                     {isRewriting ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                     {isRewriting ? 'Rewriting...' : 'AI Rewrite'}
+                  </button>
+                )}
+             </div>
+             <textarea 
+               className="input-field min-h-[80px]" 
+               placeholder="Item description"
+               value={newItem.description}
+               onChange={e => setNewItem({...newItem, description: e.target.value})}
+             />
+          </div>
+          <div className="md:col-span-2">
+             <label className="label">Qty</label>
+             <input 
+               type="number" 
+               className="input-field" 
+               value={newItem.quantity === undefined || Number.isNaN(newItem.quantity) ? '' : newItem.quantity}
+               onChange={e => setNewItem({...newItem, quantity: e.target.value ? parseFloat(e.target.value) : 0})}
+             />
+          </div>
+          <div className="md:col-span-3">
+             <label className="label">Unit Price</label>
+             <input 
+               type="number" 
+               className="input-field" 
+               value={newItem.unitPrice === undefined || Number.isNaN(newItem.unitPrice) ? '' : newItem.unitPrice}
+               onChange={e => setNewItem({...newItem, unitPrice: e.target.value ? parseFloat(e.target.value) : 0})}
+             />
+          </div>
+          <div className="md:col-span-2">
+             <button 
+               onClick={handleAddItem}
+               disabled={loading}
+               className="w-full bg-amber-600 text-white py-2 rounded-lg hover:bg-amber-700 flex justify-center items-center gap-1"
+             >
+               <Plus size={16} /> {editingItemId ? 'Save' : 'Add'}
+             </button>
+          </div>
+       </div>
+       <div className="mt-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+         <div className="flex items-center gap-4">
+           <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer">
+              <input 
+                type="checkbox" 
+                checked={newItem.taxable}
+                onChange={e => setNewItem({...newItem, taxable: e.target.checked})}
+                className="rounded text-amber-600 focus:ring-amber-500"
+              />
+              Taxable (VAT)
+           </label>
+           <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer hover:text-amber-600">
+              <Upload size={14} />
+              {itemImage ? 'Image Selected' : 'Attach Image'}
+              <input type="file" className="hidden" onChange={e => e.target.files && setItemImage(e.target.files[0])} />
+           </label>
+         </div>
+         <div className="flex items-center gap-4">
+           {editingItemId && (
+             <button onClick={handleCancelEdit} className="text-sm text-slate-500 hover:text-slate-800">
+               Cancel Edit
+             </button>
+           )}
+           <button onClick={() => {
+             setAddingToSection(null);
+             setEditingItemId(null);
+             setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable, section: prev.section }));
+           }} className="text-sm text-slate-500 hover:text-red-600">
+             Close
+           </button>
+         </div>
+       </div>
+    </div>
+  );
+
   return (
     <div className="bg-white min-h-screen p-4 md:p-8 max-w-5xl mx-auto shadow-xl rounded-xl border border-slate-200">
       {/* Header / Toolbar */}
@@ -513,6 +740,11 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
         </div>
         <div className="flex gap-3">
            <button onClick={onClose} className="flex-1 sm:flex-none px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
+           {quote.id && (
+             <button onClick={handleDuplicate} disabled={loading} className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-indigo-50 text-indigo-700 border border-indigo-200 px-4 py-2 rounded-lg hover:bg-indigo-100">
+               <Copy size={18} /> Duplicate
+             </button>
+           )}
            <button onClick={handleSaveQuote} disabled={loading} className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-slate-900 text-white px-4 py-2 rounded-lg hover:bg-slate-800">
              <Save size={18} /> {loading ? 'Saving...' : 'Save Quote'}
            </button>
@@ -578,113 +810,179 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
               </button>
             </div>
             
-            {/* Add Item Form */}
-            <div className="bg-white border border-slate-200 p-4 rounded-lg mb-4 shadow-sm">
-               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-                  <div className="md:col-span-5">
-                     <div className="flex justify-between items-center mb-1">
-                        <label className="label mb-0">Description</label>
-                        {newItem.description && (
-                          <button 
-                            onClick={handleRewriteItemDescription}
-                            disabled={isRewriting}
-                            className="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1 font-medium transition-colors"
-                          >
-                             {isRewriting ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                             {isRewriting ? 'Rewriting...' : 'AI Rewrite'}
-                          </button>
-                        )}
-                     </div>
-                     <textarea 
-                       className="input-field min-h-[80px]" 
-                       placeholder="Item description"
-                       value={newItem.description}
-                       onChange={e => setNewItem({...newItem, description: e.target.value})}
-                     />
-                  </div>
-                  <div className="md:col-span-2">
-                     <label className="label">Qty</label>
-                     <input 
-                       type="number" 
-                       className="input-field" 
-                       value={newItem.quantity === undefined || Number.isNaN(newItem.quantity) ? '' : newItem.quantity}
-                       onChange={e => setNewItem({...newItem, quantity: e.target.value ? parseFloat(e.target.value) : 0})}
-                     />
-                  </div>
-                  <div className="md:col-span-3">
-                     <label className="label">Unit Price</label>
-                     <input 
-                       type="number" 
-                       className="input-field" 
-                       value={newItem.unitPrice === undefined || Number.isNaN(newItem.unitPrice) ? '' : newItem.unitPrice}
-                       onChange={e => setNewItem({...newItem, unitPrice: e.target.value ? parseFloat(e.target.value) : 0})}
-                     />
-                  </div>
-                  <div className="md:col-span-2">
-                     <button 
-                       onClick={handleAddItem}
-                       disabled={loading}
-                       className="w-full bg-amber-600 text-white py-2 rounded-lg hover:bg-amber-700 flex justify-center items-center gap-1"
+            <div className="space-y-4">
+               {getAllSections().map((sec, secIdx) => {
+                 const isExpanded = expandedSections[sec] !== false; // Default true or toggleable
+                 const sectionItems = (quote.items || []).filter(i => {
+                   const itemSec = i.section && i.section !== 'Uncategorized' ? i.section : 'General';
+                   return itemSec === sec;
+                 });
+                 const sectionTotal = sectionItems.reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0);
+                 const allSections = getAllSections();
+                 
+                 return (
+                   <div key={sec} className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm">
+                     <div 
+                       className="p-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center cursor-pointer select-none hover:bg-slate-100 transition-colors group"
+                       onClick={() => setExpandedSections(prev => ({ ...prev, [sec]: prev[sec] === false }))}
                      >
-                       <Plus size={16} /> {editingItemId ? 'Save' : 'Add'}
-                     </button>
-                  </div>
-               </div>
-               <div className="mt-3 flex items-center justify-between">
-                 <div className="flex items-center gap-4">
-                   <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer">
-                      <input 
-                        type="checkbox" 
-                        checked={newItem.taxable}
-                        onChange={e => setNewItem({...newItem, taxable: e.target.checked})}
-                        className="rounded text-amber-600 focus:ring-amber-500"
-                      />
-                      Taxable (VAT)
-                   </label>
-                   <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer hover:text-amber-600">
-                      <Upload size={14} />
-                      {itemImage ? 'Image Selected' : 'Attach Image'}
-                      <input type="file" className="hidden" onChange={e => e.target.files && setItemImage(e.target.files[0])} />
-                   </label>
-                 </div>
-                 {editingItemId && (
-                   <button onClick={handleCancelEdit} className="text-sm text-slate-500 hover:text-slate-800">
-                     Cancel Edit
-                   </button>
-                 )}
-               </div>
-            </div>
-
-            {/* Items List */}
-            <div className="space-y-2">
-               {getSortedItems().map((item, idx) => (
-                 <div key={item.id} className="flex items-center justify-between p-4 bg-white border border-slate-100 rounded-lg hover:border-slate-300 transition-colors group">
-                    <div className="flex items-center gap-4">
-                       <span className="text-slate-400 font-mono text-xs w-6">{idx + 1}</span>
-                       {item.imageUrl && <img src={item.imageUrl} alt="" referrerPolicy="no-referrer" className="w-10 h-10 rounded object-cover bg-slate-100" />}
-                       <div>
-                          <div className="font-medium text-slate-800">{item.description}</div>
-                          <div className="text-xs text-slate-500">
-                             {item.quantity} x {formatMoney(item.unitPrice)} 
-                             {item.taxable && <span className="ml-2 text-amber-600 bg-amber-50 px-1 rounded">VAT</span>}
-                          </div>
+                       <div className="flex items-center gap-3">
+                         <div className="text-slate-400 hover:text-slate-600 cursor-pointer" onClick={() => setExpandedSections(prev => ({ ...prev, [sec]: prev[sec] === false }))}>
+                            {isExpanded ? <span className="text-xl leading-none">−</span> : <span className="text-xl leading-none">+</span>}
+                         </div>
+                         {editingSectionName === sec ? (
+                           <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+                             <input
+                               autoFocus
+                               type="text"
+                               className="input-field py-1 px-2 text-sm"
+                               value={tempSectionName}
+                               onChange={e => setTempSectionName(e.target.value)}
+                               onKeyDown={e => e.key === 'Enter' && confirmRenameSection(sec)}
+                             />
+                             <button onClick={() => confirmRenameSection(sec)} className="text-amber-600 hover:text-amber-700 bg-amber-50 p-1 rounded">
+                               <Save size={14} />
+                             </button>
+                             <button onClick={() => setEditingSectionName(null)} className="text-slate-400 hover:text-slate-600 bg-slate-100 p-1 rounded">
+                               <X size={14} />
+                             </button>
+                           </div>
+                         ) : (
+                           <h4 
+                             className="font-bold text-slate-800 uppercase tracking-wide text-sm cursor-pointer" 
+                             onClick={() => setExpandedSections(prev => ({ ...prev, [sec]: prev[sec] === false }))}
+                           >
+                             {sec} <span className="text-xs font-normal text-slate-500 normal-case ml-2">({sectionItems.length} items)</span>
+                           </h4>
+                         )}
                        </div>
-                    </div>
-                    <div className="flex items-center gap-4">
-                       <span className="font-bold text-slate-700">{formatMoney(item.quantity * item.unitPrice)}</span>
-                       <button onClick={() => handleEditItem(item)} className="text-slate-300 hover:text-indigo-500 opacity-0 group-hover:opacity-100 transition-opacity" title="Edit Item">
-                          <FileText size={16} />
-                       </button>
-                       <button onClick={() => handleRemoveItem(item.id)} className="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity" title="Remove Item">
-                          <Trash2 size={16} />
-                       </button>
-                    </div>
+                       <div className="flex items-center gap-4">
+                         <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            {!editingSectionName && (
+                              <button 
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setTempSectionName(sec);
+                                  setEditingSectionName(sec);
+                                }}
+                                className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-slate-200 rounded"
+                                title="Rename Section"
+                              >
+                                 <Edit2 size={16} />
+                              </button>
+                            )}
+                            <button 
+                              onClick={(e) => handleMoveSection(e, secIdx, 'up')}
+                              disabled={secIdx === 0}
+                              className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-200 rounded"
+                              title="Move Section Up"
+                            >
+                               <ArrowUp size={16} />
+                            </button>
+                            <button 
+                              onClick={(e) => handleMoveSection(e, secIdx, 'down')}
+                              disabled={secIdx === allSections.length - 1}
+                              className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-200 rounded"
+                              title="Move Section Down"
+                            >
+                               <ArrowDown size={16} />
+                            </button>
+                         </div>
+                         <span className="font-bold text-slate-700">{formatMoney(sectionTotal)}</span>
+                       </div>
+                     </div>
+                     {isExpanded && (
+                       <div className="p-4 bg-slate-50/50">
+                         {sectionItems.length > 0 ? (
+                           <div className="space-y-2 mb-4">
+                             {sectionItems.map((item, idx) => (
+                               <div key={item.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-3 bg-white border border-slate-200 rounded-lg shadow-sm hover:border-amber-300 transition-colors group">
+                                  <div className="flex items-start sm:items-center gap-3">
+                                     <span className="text-slate-400 font-mono text-xs w-5 pt-0.5 sm:pt-0">{idx + 1}.</span>
+                                     {item.imageUrl && <img src={item.imageUrl} alt="" referrerPolicy="no-referrer" className="w-10 h-10 rounded object-cover bg-slate-100 flex-shrink-0" />}
+                                     <div>
+                                        <div className="font-medium text-slate-800 leading-snug">{item.description}</div>
+                                        <div className="text-xs text-slate-500 mt-0.5">
+                                           {item.quantity} x {formatMoney(item.unitPrice)} 
+                                           {item.taxable && <span className="ml-2 text-amber-600 bg-amber-50 px-1 rounded font-medium">VAT</span>}
+                                        </div>
+                                     </div>
+                                  </div>
+                                  <div className="flex items-center justify-between sm:justify-end gap-4 mt-3 sm:mt-0 ml-8 sm:ml-0">
+                                     <span className="font-bold text-slate-700">{formatMoney(item.quantity * item.unitPrice)}</span>
+                                     <div className="flex gap-2">
+                                       <button onClick={() => {
+                                         setExpandedSections(prev => ({...prev, [sec]: true}));
+                                         setAddingToSection(sec);
+                                         handleEditItem(item);
+                                       }} className="text-slate-400 hover:text-indigo-600 transition-colors bg-slate-100 hover:bg-indigo-50 p-1.5 rounded" title="Edit Item">
+                                          <FileText size={14} />
+                                       </button>
+                                       <button onClick={() => handleRemoveItem(item.id)} className="text-slate-400 hover:text-red-600 transition-colors bg-slate-100 hover:bg-red-50 p-1.5 rounded" title="Remove Item">
+                                          <Trash2 size={14} />
+                                       </button>
+                                     </div>
+                                  </div>
+                               </div>
+                             ))}
+                           </div>
+                         ) : (
+                           <div className="text-sm text-slate-400 text-center py-6 border-2 border-dashed border-slate-200 rounded-lg mb-4 bg-white">No items in this section.</div>
+                         )}
+
+                         {addingToSection !== sec ? (
+                           <button 
+                             onClick={() => {
+                               setAddingToSection(sec);
+                               setEditingItemId(null);
+                               setNewItem(prev => ({ description: '', quantity: 1, unitPrice: 0, taxable: prev.taxable, section: sec }));
+                             }}
+                             className="text-sm font-medium text-amber-600 hover:text-amber-700 flex items-center gap-1.5 py-1"
+                           >
+                              <Plus size={16} /> Add Item to {sec}
+                           </button>
+                         ) : (
+                           renderItemForm(sec)
+                         )}
+                       </div>
+                     )}
+                   </div>
+                 );
+               })}
+            </div>
+             
+            <div className="mt-6 flex justify-center border-t border-slate-200 pt-6">
+               {isNamingSection ? (
+                 <div className="flex items-center gap-2 w-full max-w-sm">
+                   <input
+                     autoFocus
+                     type="text"
+                     className="input-field py-2"
+                     placeholder="Section Name"
+                     value={newSectionName}
+                     onChange={e => setNewSectionName(e.target.value)}
+                     onKeyDown={e => e.key === 'Enter' && confirmAddSection()}
+                   />
+                   <button 
+                     onClick={confirmAddSection}
+                     className="bg-amber-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-amber-700 whitespace-nowrap"
+                   >
+                     Add
+                   </button>
+                   <button 
+                     onClick={() => setIsNamingSection(false)}
+                     className="bg-slate-100 text-slate-600 px-4 py-2 rounded-lg font-medium hover:bg-slate-200 whitespace-nowrap"
+                   >
+                     Cancel
+                   </button>
                  </div>
-               ))}
-               {(quote.items || []).length === 0 && (
-                 <div className="text-center p-8 border-2 border-dashed border-slate-200 rounded-lg text-slate-400">
-                    No items added yet.
-                 </div>
+               ) : (
+                 <button 
+                   onClick={handleAddSection}
+                   className="flex items-center justify-center gap-2 px-6 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium rounded-lg transition-colors border border-slate-300 w-full sm:w-auto"
+                 >
+                   <Plus size={18} /> Add New Section
+                 </button>
                )}
             </div>
           </div>
@@ -834,7 +1132,7 @@ export const QuoteBuilder: React.FC<QuoteBuilderProps> = ({ existingQuote, onClo
               
               <div className="space-y-3">
                  <a 
-                   href={quote.clientPhone ? `https://wa.me/${quote.clientPhone}?text=${encodeURIComponent(`Hello ${quote.clientName || 'valued customer'}, please find your quote for Kes. ${Number(quote.total || 0).toLocaleString('en-GB')}. \n\nTo pay via M-Pesa:\nPaybill: 123456\nAccount: QUOTE-${Date.now().toString().slice(-4)}\nAmount: Kes. ${Number(quote.total || 0).toLocaleString('en-GB')}\n\nOr click here to pay: https://timbertrack.app/pay/${quote.id}`)}` : '#'}
+                   href={quote.clientPhone ? `https://wa.me/${quote.clientPhone}?text=${encodeURIComponent(`Hello ${quote.clientName || 'valued customer'}, please find your quote for Kes. ${Number(quote.total || 0).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}. \n\nTo pay via M-Pesa:\nPaybill: 123456\nAccount: QUOTE-${Date.now().toString().slice(-4)}\nAmount: Kes. ${Number(quote.total || 0).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}\n\nOr click here to pay: https://timbertrack.app/pay/${quote.id}`)}` : '#'}
                    target="_blank"
                    rel="noopener noreferrer"
                    onClick={(e) => {
