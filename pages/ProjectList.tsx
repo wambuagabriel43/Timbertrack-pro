@@ -278,16 +278,23 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!formData.name) return alert("Please enter a Project Name");
+    if (!formData.clientName) return alert("Please enter a Client Name");
+    if (!formData.dueDate) return alert("Please select a Due Date");
+    
+    const agreedValue = Number(formData.agreedValue);
+    if (isNaN(agreedValue)) return alert("Please enter a valid Contract Value");
+
     const newProject: Project = {
       id: Date.now().toString() + Math.random().toString(36).substring(2, 9),
       name: formData.name,
       clientName: formData.clientName,
       description: formData.description,
-      agreedValue: Number(formData.agreedValue),
+      agreedValue: agreedValue,
       dueDate: formData.dueDate,
       startDate: new Date().toISOString().split('T')[0],
       status: ProjectStatus.ACTIVE, // Default to Active
-      budget: Number(formData.agreedValue) * 0.7, // Auto-est budget
+      budget: agreedValue * 0.7, // Auto-est budget
       thumbnail: `https://picsum.photos/seed/${Math.random()}/400/300` // Random placeholder
     };
     onCreateProject(newProject);
@@ -409,11 +416,11 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
                 <X size={20} />
               </button>
             </div>
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
+            <form className="p-6 space-y-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Project Name</label>
                 <input 
-                  required name="name" value={formData.name} onChange={handleInputChange}
+                  name="name" value={formData.name} onChange={handleInputChange}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none" 
                   placeholder="e.g. Smith Kitchen Reno"
                 />
@@ -421,7 +428,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Client Name</label>
                 <input 
-                  required name="clientName" value={formData.clientName} onChange={handleInputChange}
+                  name="clientName" value={formData.clientName} onChange={handleInputChange}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none" 
                   placeholder="e.g. John Smith"
                 />
@@ -430,7 +437,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Contract Value ({currency.symbol})</label>
                   <input 
-                    required type="number" name="agreedValue" value={formData.agreedValue} onChange={handleInputChange}
+                    type="number" name="agreedValue" value={formData.agreedValue} onChange={handleInputChange}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none" 
                     placeholder="0.00"
                   />
@@ -438,7 +445,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Due Date</label>
                   <input 
-                    required type="date" name="dueDate" value={formData.dueDate} onChange={handleInputChange}
+                    type="date" name="dueDate" value={formData.dueDate} onChange={handleInputChange}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none" 
                   />
                 </div>
@@ -453,7 +460,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({ projects, onSelectProj
                 />
               </div>
               <div className="pt-2">
-                <button type="submit" className="w-full bg-amber-600 hover:bg-amber-700 text-white font-medium py-2.5 rounded-lg transition-colors">
+                <button type="button" onClick={handleSubmit as any} className="w-full bg-amber-600 hover:bg-amber-700 text-white font-medium py-2.5 rounded-lg transition-colors">
                   Create Project
                 </button>
               </div>
