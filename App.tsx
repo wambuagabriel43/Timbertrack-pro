@@ -13,10 +13,11 @@ import { Marketing } from './pages/Marketing';
 import { Visualizer } from './pages/Visualizer';
 import { Murals } from './pages/Murals'; // New Import
 import { Estimator } from './pages/Estimator'; // New Import
+import { SharedProjectPage } from './pages/SharedProject';
 import { User, Project } from './types';
 import { CURRENT_USER } from './constants';
 import { auth, db, handleFirestoreError, OperationType, googleProvider } from './firebase';
-import { onAuthStateChanged, signInAnonymously, signInWithPopup } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup } from 'firebase/auth';
 import { collection, onSnapshot, addDoc, query, orderBy } from 'firebase/firestore';
 import { CurrencyProvider } from './contexts/CurrencyContext';
 
@@ -382,11 +383,20 @@ const AuthGate = ({ children }: { children: React.ReactNode }) => {
 };
 
 const App = () => {
+  const shareToken =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('share')
+      : null;
+
   return (
     <CurrencyProvider>
-      <AuthGate>
-        <AppContent />
-      </AuthGate>
+      {shareToken ? (
+        <SharedProjectPage token={shareToken} />
+      ) : (
+        <AuthGate>
+          <AppContent />
+        </AuthGate>
+      )}
     </CurrencyProvider>
   );
 }

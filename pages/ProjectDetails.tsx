@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Project, User, UserRole, LaborLog, ProjectStatus } from '../types';
-import { ArrowLeft, Image as ImageIcon, Receipt, CheckSquare, Clock, Megaphone, Edit2, Save, X, Calendar, DollarSign, CheckCircle, RotateCw, Bot, Wand2, Loader2 } from 'lucide-react';
+import { Project, User, UserRole, LaborLog, ProjectStatus, AuditContext } from '../types';
+import { ArrowLeft, Image as ImageIcon, Receipt, CheckSquare, Clock, Megaphone, Edit2, Save, X, Calendar, DollarSign, CheckCircle, RotateCw, Bot, Wand2, Loader2, Share2 } from 'lucide-react';
 import { GoogleGenAI } from '@google/genai';
 import { ProjectGallery } from '../components/ProjectGallery';
+import { ShareProjectModal } from '../components/ShareProjectModal';
+import { recordAudit } from '../services/shareService';
 import { TimeTracker } from '../components/TimeTracker';
 import { ProjectFinancials } from '../components/ProjectFinancials';
 import { ProjectMarketing } from '../components/ProjectMarketing';
@@ -23,6 +25,12 @@ export const ProjectDetails: React.FC<ProjectDetailsProps> = ({ project, user, o
   const { formatMoney } = useCurrency();
   const [activeTab, setActiveTab] = useState<Tab>('OVERVIEW');
   const [isEditing, setIsEditing] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const auditContext: AuditContext = {
+    source: 'app',
+    actorId: user.id,
+    actorName: user.name,
+  };
   
   // Local state for editing form
   const [formData, setFormData] = useState<Partial<Project>>({ ...project });
@@ -137,10 +145,24 @@ ${quotationText}
   const handleSaveChanges = async () => {
       try {
           const projectRef = doc(db, 'projects', project.id);
+          const before = project as unknown as Record<string, unknown>;
+          const after = formData as Record<string, unknown>;
+          const changes = Object.keys(after)
+              .filter(key => before[key] !== after[key])
+              .map(key => ({ field: key, from: before[key], to: after[key] }));
+
           await updateDoc(projectRef, {
               ...formData,
               agreedValue: Number(formData.agreedValue),
               budget: Number(formData.budget)
+          });
+          await recordAudit({
+              projectId: project.id,
+              context: auditContext,
+              action: 'update',
+              entity: 'briefing',
+              summary: 'Updated project briefing details',
+              changes
           });
           setIsEditing(false);
       } catch (error) {
@@ -165,6 +187,14 @@ ${quotationText}
               updateData.completedAt = new Date().toISOString();
           }
           await updateDoc(projectRef, updateData);
+          await recordAudit({
+              projectId: project.id,
+              context: auditContext,
+              action: 'update',
+              entity: 'project',
+              summary: `Changed project status from "${project.status}" to "${newStatus}"`,
+              changes: [{ field: 'status', from: project.status, to: newStatus }]
+          });
           setShowStatusModal(false);
       } catch (error) {
           console.error("Error updating status:", error);
@@ -241,6 +271,14 @@ ${quotationText}
 
         {/* Header Actions */}
         <div className="flex items-center gap-2">
+            {!isEditing && (
+                <button
+                    onClick={() => setShowShareModal(true)}
+                    className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white hover:bg-amber-700 rounded-lg text-sm font-medium transition-colors shadow-sm"
+                >
+                    <Share2 size={16} /> Share
+                </button>
+            )}
             {isEditing ? (
                 <>
                     <button 
@@ -550,6 +588,15 @@ ${quotationText}
                   </div>
               </div>
           </div>
+      )}
+
+      {/* Share Project Modal */}
+      {showShareModal && (
+        <ShareProjectModal
+          project={project}
+          user={user}
+          onClose={() => setShowShareModal(false)}
+        />
       )}
     </div>
   );

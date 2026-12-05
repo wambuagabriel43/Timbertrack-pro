@@ -304,6 +304,54 @@ export interface ProjectDeliverable {
   sourceQuoteId?: string; // Link back to original quote if needed
 }
 
+// --- PROJECT SHARING & AUDIT LOGGING ---
+
+export type ShareScope = 'full' | 'briefing' | 'media';
+
+export interface ProjectShare {
+  id: string; // The share token (doubles as the Firestore document id)
+  projectId: string;
+  projectName: string;
+  scope: ShareScope;
+  canEdit: boolean;
+  label?: string; // Optional recipient name / note
+  createdBy: string;
+  createdAt: string;
+  revoked?: boolean;
+  expiresAt?: string | null;
+  lastAccessedAt?: string;
+  viewCount?: number;
+}
+
+export type AuditAction = 'create' | 'update' | 'delete' | 'view';
+
+export interface AuditChange {
+  field: string;
+  from?: unknown;
+  to?: unknown;
+}
+
+export interface AuditContext {
+  source: 'app' | 'share';
+  actorId: string;
+  actorName: string;
+  actorEmail?: string;
+  shareToken?: string;
+  shareScope?: ShareScope;
+}
+
+export interface AuditLog {
+  id: string;
+  projectId: string;
+  action: AuditAction;
+  entity: string; // e.g. 'briefing' | 'media' | 'share' | 'project'
+  entityId?: string;
+  summary: string;
+  changes?: AuditChange[];
+  context: AuditContext;
+  timestamp: string;
+}
+
 declare global {
   interface Window {
     aistudio?: {
