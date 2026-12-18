@@ -1,0 +1,45 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>TimberTrack | Workshop</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f2f5f3;color:#183d36;font:16px/1.45 system-ui}header{background:#103c34;color:white;padding:20px}main,header div{max-width:760px;margin:auto}main{padding:16px}small,b,label{font-size:14px}small{color:#516660}header small{color:#bfebce;float:right}h1{font-size:27px;margin:10px 0}h2{font-size:19px;margin:0 0 12px}section,details{background:white;border:1px solid #d6e1db;padding:16px;border-radius:15px;margin:12px 0}summary{cursor:pointer;font-weight:650}label{display:block;margin:12px 0}input,textarea,button{font:inherit;border-radius:9px;padding:11px}input,textarea{width:100%;background:#fafcfb;border:1px solid #c5d4ce;color:inherit;font-size:16px}input[type=checkbox]{width:21px;height:21px;vertical-align:middle;accent-color:#14704e;margin-right:10px}button{border:none;background:#12664f;color:white;cursor:pointer;font-weight:600;margin:4px 0}button:disabled{opacity:.48}button.alt{background:#e2eee8;color:#144f42}progress{width:100%;accent-color:#168462}#msg{background:#e6f6df}#status{color:#945000}nav{display:flex;gap:8px;flex-wrap:wrap}p{margin:8px 0}#log{white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<header><div><small>RUIRU · PREVIEW</small><strong>TimberTrack</strong> / Workshop</div></header>
+<main><small>Kids Furniture Kenya · Sample order</small><h1 id=title></h1><div id=count></div><progress max=7 id=bar></progress>
+<nav><button id=share>WhatsApp preview</button><button class=alt id=edit>Edit job</button></nav>
+<details id=spec><summary>Order details · visible to team</summary><div id=fields></div><small>Only enter workshop information. Editing specifications restarts approvals.</small></details>
+<section id=card></section><details><summary>Inspection history · private</summary><p id=log></p></details>
+<small id=status></small><p><button class=alt id=reset>Reset sample</button></p>
+<section hidden id=preview><h2>Review before sharing</h2><textarea readonly rows=14 id=msg></textarea><p>Check all typed details for private information. Your evidence and history stay here.</p><button id=copy>Copy message</button> <button id=send>Open WhatsApp</button></section></main>
+<script>
+const $=id=>document.getElementById(id), key='kfk-demo-v1'+location.search;
+const names=['Job code','Item and quantity','Overall L × W × H (mm)','Material & fittings','Colour code by part & sheen','Drawing revision & edge detail','Delivery date'];
+const stages=[
+['Order approval','Dimensions and quantity confirmed','Colour sample and drawing approved by client','Delivery date agreed'],
+['Timber selection','Moisture checked through thickness','No splits or weak knots at joints','Cut list checked against drawing'],
+['Maker handoff','Dimensions and squareness checked','Joints fit securely and no splits at mortises','Roundovers complete on specified edges','Unwanted holes filled and tool marks removed','Initial sanding complete'],
+['Surface preparation','Filler flush and edges smooth','Grain and knots sealed as required','Surfaces checked under side lighting'],
+['Paint inspection','Primer smooth','Colour and sheen match approved sample','No runs, rough edges or missed faces','Cure time meets coating instructions'],
+['Final inspection','Assembly and hardware verified','Product-specific safety checks recorded','Photos taken before packing'],
+['Delivery','Parts and fittings counted','Installation checked if applicable','Customer acceptance recorded']];
+let d=JSON.parse(localStorage.getItem(key)||'null')||{v:['KFK-024','House bed × 1','2000 × 1000 × 1400','Cypress, bed bolts','Frame • RAL 9010 satin','Rev A • exposed edges R3','2027-01-09'],i:2,a:['Maker','2027-01-04'],c:[],note:'',log:['Sample • Order and timber checks approved'],rev:1};
+function save(){try{localStorage.setItem(key,JSON.stringify(d));$('status').textContent='Saved on this browser only · Sample data'}catch{$('status').textContent='Storage unavailable — changes unsaved'}$('preview').hidden=true}
+function field(parent,label,v,fn,type='text'){let l=document.createElement('label'),i=document.createElement('input');l.textContent=label;i.type=type;if(type==='checkbox'){i.checked=!!v;l.prepend(i)}else{i.value=v;l.append(i)}i.oninput=()=>{fn(type==='checkbox'?i.checked:i.value);save();sync()};parent.append(l)}
+function sync(){
+$('title').textContent=d.v[1]+' · v'+d.rev;$('bar').value=d.i;$('count').textContent=d.i+' of 7 stages approved';$('log').textContent=d.log.join('\n');
+let ok=d.v.concat(d.a).every(x=>x.trim());$('share').disabled=!ok||d.i===7;
+if(d.i<7){$('pass').disabled=!ok||!d.note.trim()||!stages[d.i].slice(1).every((_,k)=>d.c[k]);$('fail').disabled=!d.note.trim()||!d.a[0].trim()}}
+function draw(){
+let card=$('card');card.replaceChildren();$('fields').replaceChildren();
+names.forEach((n,j)=>field($('fields'),n,d.v[j],v=>{d.v[j]=v;if(d.i||d.c.length||d.note){d.rev++;d.log.unshift(new Date().toLocaleString()+' • Specification changed. Reapprove v'+d.rev);d.i=0;d.c=[];d.note='';d.a=['',''];drawCard()}},j===6?'date':'text'));drawCard()}
+function drawCard(){
+let el=$('card'),s=stages[d.i];if(!s){el.textContent='Delivery approved';sync();return}
+el.innerHTML='<small>CURRENT STAGE</small><h2>'+s[0]+'</h2><div id=tasks></div><label>Private evidence · photo reference, inspector or correction needed<textarea rows=3 id=note></textarea></label><button id=pass>Approve stage</button> <button class=alt id=fail>Return for correction</button><p><small>Assign the work, date it and record evidence before approval.</small></p>';
+field($('tasks'),'Assigned to',d.a[0],v=>d.a[0]=v);field($('tasks'),'Stage due',d.a[1],v=>d.a[1]=v,'date');
+s.slice(1).forEach((t,j)=>field($('tasks'),t,d.c[j],v=>d.c[j]=v,'checkbox'));
+$('note').value=d.note;$('note').oninput=e=>{d.note=e.target.value;save();sync()};
+function record(pass){d.log.unshift([new Date().toLocaleString(),'v'+d.rev,s[0],...d.a,pass?'Approved':'Returned',d.note].join(' · '));if(pass){d.i++;d.a=['','']}d.c=[];d.note='';save();drawCard()}
+$('pass').onclick=()=>record(true);$('fail').onclick=()=>record(false);sync()}
+function message(){let [stage,...tasks]=stages[d.i];return ['KIDS FURNITURE KENYA • v'+d.rev,...names.map((n,j)=>n+' • '+d.v[j]),'',stage+' / '+d.a.join(' / '),...tasks.map(t=>'□ '+t),'Reply with photos and job code before handoff.'].join('\n')}
+$('share').onclick=()=>{$('msg').value=message();$('preview').hidden=false;$('preview').scrollIntoView()};
+$('edit').onclick=()=>{$('spec').open=true;$('spec').scrollIntoView()};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(message());$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy message',1500)}catch{$('msg').select();alert('Use Copy on the selected text.')}};
+$('send').onclick=()=>window.open('https://wa.me/?text='+encodeURIComponent(message()),'_blank','noopener');
+$('reset').onclick=()=>{if(confirm('Erase the local checklist and history for this sample?')){localStorage.removeItem(key);location.reload()}};draw();save()
+</script></html>
