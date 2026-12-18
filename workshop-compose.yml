@@ -1,0 +1,13 @@
+services:
+  workshop:
+    build:
+      context: ./public
+      dockerfile: Workshop.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3187:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ | grep -q 'TimberTrack'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
